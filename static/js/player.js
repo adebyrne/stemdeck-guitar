@@ -1068,6 +1068,9 @@ export function wireUpAudio(jobId, stems, duration, thumbnail, mixUrl = null, ti
   _currentStems = stems;
   _mixUrl = mixUrl || null;
   _currentTitle = title || "";
+  // Anything hanging off the loaded track (the TAB lane) needs to know the
+  // studio just changed songs; polling currentJobId would be the alternative.
+  window.dispatchEvent(new CustomEvent("stemdeck:job-loaded", { detail: { jobId } }));
   _currentHasVideo = !!hasVideo;
   const exportWrap = document.getElementById("footer-export-wrap");
   exportWrap?.classList.toggle("has-video", !!hasVideo);
@@ -1846,6 +1849,26 @@ export function downloadCurrentVideo(onTransferStart) {
   return _triggerDownload(`/api/jobs/${currentJobId}/video.mp4?${q}`, name, onTransferStart);
 }
 
+
+// The Logic export: the same stems, plus a tempo-mapped MIDI file that carries
+// the arrangement (bar lines, markers, one named track per stem, the
+// transcribed bass line). Built server-side; audio-only, like the stems zip.
+export function downloadLogicExport(onTransferStart) {
+  if (!currentJobId) return false;
+  const names = _currentStems.filter((s) => s.name !== "original").map((s) => s.name);
+  if (!names.length) return false;
+  const safe = _currentTitle
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/_{2,}/g, "_")
+    .slice(0, 80)
+    .replace(/^_+|_+$/g, "");
+  const q = new URLSearchParams({ stems: names.join(",") });
+  return _triggerDownload(
+    `/api/jobs/${currentJobId}/logic-export.zip?${q}`,
+    safe ? `${safe}_logic.zip` : "logic.zip",
+    onTransferStart,
+  );
+}
 
 // Returns false when there is nothing to zip, matching downloadCurrentMix and
 // downloadCurrentVideo, so the caller can skip the "Exporting…" state instead of

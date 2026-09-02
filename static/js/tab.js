@@ -1,0 +1,286 @@
+/* Bass TAB lane.
+ *
+ * The transcription comes from the server (one pYIN pass, cached per job); this
+ * module is the notation. It draws to a canvas rather than laying out monospace
+ * text because the lane has to move with the audio: a character grid can only
+ * put a note at a whole character, which at any readable font size is tens of
+ * milliseconds of drift, and drift is exactly what makes a scrolling tab
+ * useless to play along with.
+ *
+ * The playhead is fixed and the music moves past it, the way a player reads.
+ */
+
+import * as state from "./state.js";
+
+const panel = document.getElementById("bass-tab");
+const canvas = document.getElementById("tab-canvas");
+const statusEl = document.getElementById("tab-status");
+const toggleBtn = document.getElementById("tab-toggle");
+const closeBtn = document.getElementById("tab-close");
+const exportBtn = document.getElementById("tab-export");
+const redoBtn = document.getElementById("tab-redo");
+const zoomInBtn = document.getElementById("tab-zoom-in");
+const zoomOutBtn = document.getElementById("tab-zoom-out");
+
+const STRINGS = 4;
+const GUTTER = 30;            // left column holding the string letters
+const PLAYHEAD_FRAC = 0.28;   // where "now" sits across the lane
+const MIN_PPS = 30;
+const MAX_PPS = 420;
+
+let data = null;      // the transcription for `loadedJobId`
+let loadedJobId = null;
+let loading = false;
+let open = false;
+let raf = null;
+let pps = 120;        // pixels per second
+let dpr = 1;
+
+const css = getComputedStyle(document.documentElement);
+const colour = (name, fallback) => (css.getPropertyValue(name) || "").trim() || fallback;
+
+const PALETTE = {
+  bg: colour("--panel", "#131a1f"),
+  line: colour("--border-strong", "#2e3942"),
+  faint: colour("--border", "#232c34"),
+  text: colour("--fg", "#e8ecf0"),
+  dim: colour("--muted", "#8a939c"),
+  accent: colour("--accent", "#f4b740"),
+  bass: colour("--bass", "#eab308"),
+};
+
+function setStatus(text) {
+  if (statusEl) statusEl.textContent = text || "";
+}
+
+function currentTime() {
+  const src = state.audioEngine ?? state.multitrack;
+  const t = src?.getCurrentTime?.();
+  return Number.isFinite(t) ? t : 0;
+}
+
+// ── data ─────────────────────────────────────────────────────────────────────
+
+async function load(jobId, { refresh = false } = {}) {
+  if (!jobId || loading) return;
+  loading = true;
+  data = null;
+  loadedJobId = jobId;
+  setStatus(refresh ? "Transcribing again…" : "Transcribing the bass stem — first time only, this takes a minute…");
+  draw();
+  try {
+    const url = `/api/jobs/${encodeURIComponent(jobId)}/bass-tab.json${refresh ? "?refresh=true" : ""}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      const detail = await res.json().catch(() => null);
+      throw new Error(detail?.detail || `HTTP ${res.status}`);
+    }
+    const payload = await res.json();
+    // The studio may have moved on while pYIN was running.
+    if (state.currentJobId !== jobId) return;
+    data = payload;
+    const n = data.notes?.length ?? 0;
+    setStatus(n ? `${n} notes · standard tuning · machine transcription, trust your ears` : "No bass line found in this stem");
+  } catch (err) {
+    data = null;
+    setStatus(`Could not transcribe this track: ${err.message}`);
+  } finally {
+    loading = false;
+    draw();
+  }
+}
+
+function ensureLoaded() {
+  const jobId = state.currentJobId;
+  if (!jobId) {
+    data = null;
+    loadedJobId = null;
+    setStatus("Open a track first");
+    draw();
+    return;
+  }
+  if (jobId !== loadedJobId || (!data && !loading)) load(jobId);
+}
+
+// ── drawing ──────────────────────────────────────────────────────────────────
+
+function resize() {
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(rect.width * dpr));
+  const h = Math.max(1, Math.round(rect.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+}
+
+function stringY(i, h) {
+  const top = 26;
+  const bottom = h - 18;
+  return top + ((bottom - top) * i) / (STRINGS - 1);
+}
+
+function draw() {
+  if (!canvas || !open) return;
+  resize();
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width / dpr;
+  const h = canvas.height / dpr;
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = PALETTE.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const t = currentTime();
+  const playX = GUTTER + (w - GUTTER) * PLAYHEAD_FRAC;
+  const timeAt = (x) => t + (x - playX) / pps;
+  const xAt = (time) => playX + (time - t) * pps;
+  const tStart = timeAt(GUTTER);
+  const tEnd = timeAt(w);
+
+  const names = data?.tuning ?? ["G", "D", "A", "E"];
+
+  // Bars and beats first, so the notes sit on top of the grid.
+  ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  if (data) {
+    ctx.strokeStyle = PALETTE.faint;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const beat of data.beats ?? []) {
+      if (beat < tStart || beat > tEnd) continue;
+      const x = Math.round(xAt(beat)) + 0.5;
+      ctx.moveTo(x, stringY(0, h) - 6);
+      ctx.lineTo(x, stringY(STRINGS - 1, h) + 6);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = PALETTE.line;
+    ctx.fillStyle = PALETTE.dim;
+    ctx.textAlign = "left";
+    (data.bars ?? []).forEach((bar, i) => {
+      if (bar.t < tStart || bar.t > tEnd) return;
+      const x = Math.round(xAt(bar.t)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x, stringY(0, h) - 10);
+      ctx.lineTo(x, stringY(STRINGS - 1, h) + 10);
+      ctx.stroke();
+      ctx.fillText(String(i + 1), x + 3, stringY(0, h) - 14);
+    });
+  }
+
+  // String lines and their letters.
+  ctx.strokeStyle = PALETTE.line;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i < STRINGS; i++) {
+    const y = Math.round(stringY(i, h)) + 0.5;
+    ctx.moveTo(GUTTER, y);
+    ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = PALETTE.bg;
+  ctx.fillRect(0, 0, GUTTER, h);
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = "600 11px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i < STRINGS; i++) ctx.fillText(names[i] ?? "", GUTTER / 2, stringY(i, h));
+
+  // Notes.
+  if (data?.notes?.length) {
+    ctx.font = "600 12px ui-monospace, monospace";
+    for (const n of data.notes) {
+      const end = n.t + n.d;
+      if (end < tStart || n.t > tEnd) continue;
+      const x = xAt(n.t);
+      const y = stringY(n.string, h);
+      const label = String(n.fret);
+      const wLabel = ctx.measureText(label).width;
+      const boxW = wLabel + 8;
+      const sounding = t >= n.t && t < end;
+
+      // A held note draws a tail, so a whole note and a sixteenth do not look
+      // identical on the page.
+      if (n.d > 0.18) {
+        ctx.strokeStyle = sounding ? PALETTE.accent : PALETTE.faint;
+        ctx.lineWidth = sounding ? 2 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x + boxW / 2, y);
+        ctx.lineTo(Math.max(x + boxW / 2, xAt(end)), y);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = PALETTE.bg;
+      ctx.fillRect(x - boxW / 2, y - 8, boxW, 16);
+      ctx.fillStyle = sounding ? PALETTE.accent : PALETTE.text;
+      ctx.fillText(label, x, y);
+    }
+  } else if (!loading) {
+    ctx.fillStyle = PALETTE.dim;
+    ctx.font = "12px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(data ? "No bass line detected in this stem" : "Loading…", (w + GUTTER) / 2, h / 2);
+  }
+
+  // Playhead last: it is the one thing that must never be occluded.
+  ctx.strokeStyle = PALETTE.accent;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(Math.round(playX) + 0.5, 8);
+  ctx.lineTo(Math.round(playX) + 0.5, h - 6);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function tick() {
+  if (!open) return;
+  if (state.currentJobId && state.currentJobId !== loadedJobId && !loading) ensureLoaded();
+  draw();
+  raf = requestAnimationFrame(tick);
+}
+
+// ── controls ─────────────────────────────────────────────────────────────────
+
+function setOpen(next) {
+  open = next;
+  if (panel) panel.hidden = !next;
+  toggleBtn?.setAttribute("aria-pressed", String(next));
+  if (next) {
+    ensureLoaded();
+    if (!raf) raf = requestAnimationFrame(tick);
+  } else if (raf) {
+    cancelAnimationFrame(raf);
+    raf = null;
+  }
+}
+
+toggleBtn?.addEventListener("click", () => setOpen(!open));
+closeBtn?.addEventListener("click", () => setOpen(false));
+redoBtn?.addEventListener("click", () => state.currentJobId && load(state.currentJobId, { refresh: true }));
+exportBtn?.addEventListener("click", () => {
+  if (state.currentJobId) window.open(`/api/jobs/${encodeURIComponent(state.currentJobId)}/bass-tab.txt`, "_blank");
+});
+zoomInBtn?.addEventListener("click", () => { pps = Math.min(MAX_PPS, pps * 1.35); draw(); });
+zoomOutBtn?.addEventListener("click", () => { pps = Math.max(MIN_PPS, pps / 1.35); draw(); });
+
+canvas?.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  pps = Math.max(MIN_PPS, Math.min(MAX_PPS, pps * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+  draw();
+}, { passive: false });
+
+window.addEventListener("resize", () => draw());
+
+// A new track invalidates the transcription; reload it only if anyone is looking.
+window.addEventListener("stemdeck:job-loaded", () => {
+  data = null;
+  loadedJobId = null;
+  if (open) ensureLoaded();
+});

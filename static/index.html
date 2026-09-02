@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/css/variables.css" />
     <link rel="stylesheet" href="/css/waves.css" />
     <link rel="stylesheet" href="/css/daw.css" />
+    <link rel="stylesheet" href="/css/tab.css" />
   </head>
   <body>
 
@@ -399,6 +400,8 @@
               <span class="uplabel daw-label-sub" data-i18n="mixer.hint">Drag fader · M/S</span>
             </div>
             <div class="daw-ruler-area">
+              <button class="tab-toggle" id="tab-toggle" type="button" aria-pressed="false" aria-controls="bass-tab"
+                      title="Show the transcribed bass line as scrolling tablature">Bass TAB</button>
               <div class="lanes-ruler" data-position="top">
                 <div class="lanes-ruler-time" id="ruler-time">
                   <div class="playhead-marker" aria-hidden="true">
@@ -603,6 +606,25 @@
 
           </div><!-- /.daw-content -->
 
+          <!-- ══ BASS TAB — scrolling tablature under the lanes ══ -->
+          <section class="tablane" id="bass-tab" aria-label="Bass tablature" hidden>
+            <div class="tablane-head">
+              <span class="tablane-title">Bass TAB</span>
+              <span class="tablane-status" id="tab-status"></span>
+              <div class="tablane-actions">
+                <button class="tablane-btn" data-role="zoom" id="tab-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+                <button class="tablane-btn" data-role="zoom" id="tab-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+                <button class="tablane-btn" id="tab-export" type="button" title="Download this tab as a text file">Export TXT</button>
+                <button class="tablane-btn" id="tab-redo" type="button" title="Transcribe again from the bass stem">Re-analyse</button>
+                <button class="tablane-btn" id="tab-close" type="button" title="Hide the tab lane">Close</button>
+              </div>
+            </div>
+            <div class="tablane-body">
+              <canvas class="tablane-canvas" id="tab-canvas"></canvas>
+            </div>
+          </section>
+
+
         </div><!-- /#lanes -->
 
       <!-- ══ FOOTER — sibling of #lanes inside .daw-main-col, not clipped ══ -->
@@ -788,6 +810,15 @@
                   <span class="chip-item-text">
                     <span class="chip-item-title" data-i18n="export.allStems">Export All Stems</span>
                     <span class="chip-item-desc" data-i18n="export.allStemsDesc">All stems as a .zip</span>
+                  </span>
+                </button>
+                <button class="chip-panel-item export-item" id="t-export-logic" type="button" role="menuitem">
+                  <span class="chip-item-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg>
+                  </span>
+                  <span class="chip-item-text">
+                    <span class="chip-item-title" data-i18n="export.logic">Export for Logic</span>
+                    <span class="chip-item-desc" data-i18n="export.logicDesc">Stems + tempo-mapped MIDI tracks</span>
                   </span>
                 </button>
                 <button class="chip-panel-item export-item" id="t-export-region" type="button" role="menuitem" aria-disabled="true">
@@ -1006,6 +1037,7 @@
     </div>
 
     <script type="module" src="/js/main.js"></script>
+    <script type="module" src="/js/tab.js"></script>
     <script type="module" src="/js/ui-chrome.js"></script>
   </body>
 </html>

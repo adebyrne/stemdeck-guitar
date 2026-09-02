@@ -390,6 +390,8 @@ const en = {
   "export.mixing": "Exporting…",
   "export.allStems": "Export All Stems",
   "export.allStemsDesc": "All stems as a .zip",
+  "export.logic": "Export for Logic",
+  "export.logicDesc": "Stems + tempo-mapped MIDI tracks",
   "export.currentRegion": "Export Current Region",
   "export.currentRegionDesc": "Export selected region",
 

@@ -10,12 +10,14 @@ from app.api.qr import router as qr_router
 from app.api.queue import router as queue_router
 from app.api.search import router as search_router
 from app.api.stems import router as stems_router
+from app.api.tab import router as tab_router
 
 router = APIRouter()
 router.include_router(config_router, tags=["config"])
 router.include_router(jobs_router, prefix="/jobs", tags=["jobs"])
 router.include_router(events_router, tags=["events"])
 router.include_router(stems_router, tags=["stems"])
+router.include_router(tab_router, prefix="/jobs", tags=["tab"])
 router.include_router(qr_router, tags=["qr"])
 router.include_router(queue_router, prefix="/queue", tags=["queue"])
 router.include_router(playlist_router, prefix="/playlist", tags=["playlist"])

@@ -1,0 +1,87 @@
+/* ═══════════════════════════════════
+   BASS TAB LANE
+   A strip under the waveforms that scrolls the transcribed bass line past a
+   fixed playhead, so the notation and the audio are the same moment.
+   ═══════════════════════════════════ */
+
+.tablane {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  height: 168px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+.tablane[hidden] { display: none; }
+
+.tablane-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.tablane-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+}
+.tablane-status {
+  font-size: 11px;
+  color: var(--muted);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tablane-actions { display: flex; align-items: center; gap: 6px; }
+
+.tablane-btn {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-2);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+.tablane-btn:hover { background: var(--panel-3); color: var(--fg); border-color: var(--border-strong); }
+.tablane-btn:disabled { opacity: 0.45; cursor: default; }
+.tablane-btn[data-role="zoom"] { width: 24px; padding: 0; font-size: 13px; }
+
+.tablane-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.tablane-canvas { display: block; width: 100%; height: 100%; }
+
+/* The toggle lives in the ruler row next to the mixer header. */
+.tab-toggle {
+  height: 24px;
+  padding: 0 10px;
+  margin-right: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--fg-2);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+.tab-toggle:hover { background: var(--panel-3); color: var(--fg); }
+.tab-toggle[aria-pressed="true"] {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  color: var(--gold-bright);
+}

@@ -4,7 +4,7 @@ import {
   currentJobId, vocalSplitMode, vocalSplitModeReady, setVocalSplitMode,
 } from "./state.js";
 import { STEM_NAMES, syncStemNamesFromAPI } from "./constants.js";
-import { renderEmptyShell, buildStripStems, downloadCurrentMix, downloadCurrentVideo, downloadAllStemsZip, downloadRegionMix, drawFooterPlaceholder } from "./player.js";
+import { renderEmptyShell, buildStripStems, downloadCurrentMix, downloadCurrentVideo, downloadAllStemsZip, downloadLogicExport, downloadRegionMix, drawFooterPlaceholder } from "./player.js";
 import { wireJobForm, showError } from "./job.js";
 import { initSearch } from "./search.js";
 import { wireTransportButtons } from "./transport.js";
@@ -244,12 +244,13 @@ function wireFooterControls() {
   const exportWrap = document.getElementById("footer-export-wrap");
   const itemMix    = document.getElementById("t-export-mix");
   const itemStems  = document.getElementById("t-export-stems");
+  const itemLogic  = document.getElementById("t-export-logic");
   const itemRegion = document.getElementById("t-export-region");
   const mixDescEl  = itemMix?.querySelector(".chip-item-desc");
   // Only the rows actually visible in the current format mode (MP4 hides the
   // audio-only Stems/Region rows).
   const actionItems = () =>
-    [itemMix, itemStems, itemRegion].filter((it) => it && it.offsetParent !== null);
+    [itemMix, itemStems, itemLogic, itemRegion].filter((it) => it && it.offsetParent !== null);
 
   // MP4 is a format choice, shown only for jobs with a preserved video track.
   // It applies to the mix only — stems/region are audio-only.
@@ -434,6 +435,15 @@ function wireFooterControls() {
     e.stopPropagation();
     if (itemStems.getAttribute("aria-disabled") === "true") return;
     runExport((onStart) => downloadAllStemsZip(format, onStart), t("export.noStems"));
+  });
+
+  // Logic export: WAV stems plus the MIDI that carries the tempo map, so the
+  // format toggle does not apply. The transcription may have to run first,
+  // which is why this can sit in "Exporting…" for a while on a new track.
+  itemLogic?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (itemLogic.getAttribute("aria-disabled") === "true") return;
+    runExport((onStart) => downloadLogicExport(onStart), t("export.noStems"));
   });
 
   // Keyboard: ↓ opens/moves into the menu, ↑/↓ cycle rows, Esc closes + restores focus.
