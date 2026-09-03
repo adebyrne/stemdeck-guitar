@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/css/waves.css" />
     <link rel="stylesheet" href="/css/daw.css" />
     <link rel="stylesheet" href="/css/tab.css" />
+    <link rel="stylesheet" href="/css/fretboard.css" />
   </head>
   <body>
 
@@ -252,6 +253,21 @@
 
             <!-- Collapsed strip (JS compat) -->
             <div id="catalogStrip" class="cat-collapsed-strip"></div>
+
+            <!-- ══ FRETBOARD — where the note sounding is played ══ -->
+            <section class="fretboard" id="fretboard" aria-label="Fretboard">
+              <div class="fretboard-head">
+                <span class="fretboard-title">Fretboard</span>
+                <span class="fretboard-readout" id="fretboard-readout"></span>
+              </div>
+              <div class="fretboard-body">
+                <canvas class="fretboard-canvas" id="fretboard-canvas"></canvas>
+                <div class="fretboard-prompt" id="fretboard-prompt">
+                  <span class="fretboard-prompt-text">Show this bass line on the neck</span>
+                  <button class="fretboard-btn" id="fretboard-load" type="button">Transcribe the bass</button>
+                </div>
+              </div>
+            </section>
           </div>
         </aside>
 
@@ -1038,6 +1054,7 @@
 
     <script type="module" src="/js/main.js"></script>
     <script type="module" src="/js/tab.js"></script>
+    <script type="module" src="/js/fretboard.js"></script>
     <script type="module" src="/js/ui-chrome.js"></script>
   </body>
 </html>
