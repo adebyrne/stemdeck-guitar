@@ -11,6 +11,7 @@
  */
 
 import * as state from "./state.js";
+import * as tabData from "./tabData.js";
 
 const panel = document.getElementById("bass-tab");
 const canvas = document.getElementById("tab-canvas");
@@ -35,6 +36,9 @@ let open = false;
 let raf = null;
 let pps = 120;        // pixels per second
 let dpr = 1;
+// Paint only when the picture would differ — see fretboard.js for why an
+// idle redraw every frame is not free on a machine decoding six stems.
+let lastKey = "";
 
 const css = getComputedStyle(document.documentElement);
 const colour = (name, fallback) => (css.getPropertyValue(name) || "").trim() || fallback;
@@ -66,16 +70,14 @@ async function load(jobId, { refresh = false } = {}) {
   loading = true;
   data = null;
   loadedJobId = jobId;
-  setStatus(refresh ? "Transcribing again…" : "Transcribing the bass stem — first time only, this takes a minute…");
+  setStatus(
+    tabData.peek(jobId) || refresh
+      ? refresh ? "Transcribing again…" : "Reading the bass line…"
+      : "Transcribing the bass stem — first time only, this takes a minute…",
+  );
   draw();
   try {
-    const url = `/api/jobs/${encodeURIComponent(jobId)}/bass-tab.json${refresh ? "?refresh=true" : ""}`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      const detail = await res.json().catch(() => null);
-      throw new Error(detail?.detail || `HTTP ${res.status}`);
-    }
-    const payload = await res.json();
+    const payload = await tabData.load(jobId, { refresh });
     // The studio may have moved on while pYIN was running.
     if (state.currentJobId !== jobId) return;
     data = payload;
@@ -125,9 +127,13 @@ function stringY(i, h) {
 function draw() {
   if (!canvas || !open) return;
   resize();
-  const ctx = canvas.getContext("2d");
   const w = canvas.width / dpr;
   const h = canvas.height / dpr;
+  const t0 = currentTime();
+  const key = `${t0}|${pps}|${w}x${h}|${data ? data.notes?.length : -1}|${loading}`;
+  if (key === lastKey) return;
+  lastKey = key;
+  const ctx = canvas.getContext("2d");
 
   ctx.save();
   ctx.scale(dpr, dpr);
@@ -135,7 +141,7 @@ function draw() {
   ctx.fillStyle = PALETTE.bg;
   ctx.fillRect(0, 0, w, h);
 
-  const t = currentTime();
+  const t = t0;
   const playX = GUTTER + (w - GUTTER) * PLAYHEAD_FRAC;
   const timeAt = (x) => t + (x - playX) / pps;
   const xAt = (time) => playX + (time - t) * pps;
@@ -283,4 +289,15 @@ window.addEventListener("stemdeck:job-loaded", () => {
   data = null;
   loadedJobId = null;
   if (open) ensureLoaded();
+});
+
+// The fretboard can trigger the same analysis. Pick it up rather than asking
+// for it again -- the store dedupes the request, but not the render.
+tabData.subscribe(({ jobId, status, data: payload }) => {
+  if (status !== "ready" || jobId !== state.currentJobId || jobId === loadedJobId) return;
+  data = payload;
+  loadedJobId = jobId;
+  const n = payload.notes?.length ?? 0;
+  setStatus(n ? `${n} notes · standard tuning · machine transcription, trust your ears` : "No bass line found in this stem");
+  draw();
 });
