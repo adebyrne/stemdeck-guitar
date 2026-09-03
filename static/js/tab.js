@@ -195,10 +195,44 @@ function draw() {
 
   const t = t0;
   const playX = GUTTER + (w - GUTTER) * PLAYHEAD_FRAC;
-  const timeAt = (x) => t + (x - playX) / pps;
-  const xAt = (time) => playX + (time - t) * pps;
+  const centre = t + pan;                       // the time sitting at playX
+  const timeAt = (x) => centre + (x - playX) / pps;
+  const xAt = (time) => playX + (time - centre) * pps;
   const tStart = timeAt(GUTTER);
   const tEnd = timeAt(w);
+
+  // ── the bass waveform, on the same axis as the notes below it ──
+  const waveH = Math.max(18, Math.round(h * WAVE_FRAC));
+  if (peaks?.length && data?.duration) {
+    const mid = waveH / 2;
+    const scale = waveH * 0.46;
+    ctx.strokeStyle = PALETTE.bass;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = GUTTER; x < w; x++) {
+      const time = timeAt(x);
+      if (time < 0 || time > data.duration) continue;
+      const b = peaks[Math.min(peaks.length - 1, Math.floor((time / data.duration) * peaks.length))];
+      if (!b) continue;
+      const cx = x + 0.5;
+      ctx.moveTo(cx, mid - b[1] * scale);
+      ctx.lineTo(cx, mid - b[0] * scale);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = PALETTE.faint;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(GUTTER, waveH + 0.5);
+  ctx.lineTo(w, waveH + 0.5);
+  ctx.stroke();
+
+  // Everything below is the tab, drawn into what is left.
+  ctx.save();
+  ctx.translate(0, waveH);
+  h = h - waveH;
 
   const names = data?.tuning ?? ["G", "D", "A", "E"];
   const { gap } = bounds(h);
@@ -306,10 +340,26 @@ function draw() {
   ctx.restore();
 }
 
+// A throw inside draw() used to end the animation loop for good, because the
+// call that schedules the next frame comes after it: one bad frame and the
+// view is dead until reload, silently, with the rest of the app still running.
+// Report it once and keep the loop alive.
+let complained = false;
+function safely(fn) {
+  try {
+    fn();
+  } catch (err) {
+    if (!complained) {
+      complained = true;
+      console.error("[bass view] render failed", err);
+    }
+  }
+}
+
 function tick() {
   if (!open) return;
   if (state.currentJobId && state.currentJobId !== loadedJobId && !loading) ensureLoaded();
-  draw();
+  safely(draw);
   raf = requestAnimationFrame(tick);
 }
 

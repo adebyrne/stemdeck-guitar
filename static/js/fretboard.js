@@ -176,11 +176,16 @@ function resize() {
 }
 
 function geometry(w, h) {
-  const left = 34;                 // gutter for fret numbers
+  const left = 38;                 // gutter for fret numbers
   const right = w - 12;
   const top = 22;                  // room for the open-string row above the nut
   const bottom = h - 8;
-  const colW = (right - left) / 4;
+  // The outer strings ARE the edges of the neck. Spacing them a half-column in
+  // from the board left the E and the G floating in the middle of the wood,
+  // which is not what a neck looks like -- the low E sits at the edge and your
+  // thumb knows it.
+  const colW = (right - left) / 3;
+  const EDGE = 5;                  // the sliver of fingerboard outside them
   const nutH = 5;
   return {
     left,
@@ -189,11 +194,13 @@ function geometry(w, h) {
     bottom,
     colW,
     nutH,
+    boardLeft: left - EDGE,
+    boardRight: right + EDGE,
     // Where the speaking length of the string begins: the front edge of the
     // nut, not the top of the board.
     stringTop: top + nutH,
     rowH: (bottom - top) / frets,
-    x: (col) => left + colW * (col + 0.5),
+    x: (col) => left + colW * col,
     // Frets are drawn as bands; a note sits in the middle of its band, and an
     // open string sits above the nut entirely.
     y: (fret) => (fret === 0 ? top - 12 : top + (bottom - top) * ((fret - 0.5) / frets)),
@@ -238,7 +245,7 @@ function draw() {
 
   // Fingerboard
   ctx.fillStyle = PALETTE.neck;
-  ctx.fillRect(g.left, g.top, g.right - g.left, g.bottom - g.top);
+  ctx.fillRect(g.boardLeft, g.top, g.boardRight - g.boardLeft, g.bottom - g.top);
 
   // Inlays, under the strings so they read as part of the wood.
   ctx.fillStyle = PALETTE.inlay;
@@ -247,12 +254,12 @@ function draw() {
     if (DOUBLE_DOTS.includes(f)) {
       for (const c of [0.5, 2.5]) {
         ctx.beginPath();
-        ctx.arc(g.left + g.colW * (c + 0.5), cy, 4.5, 0, Math.PI * 2);
+        ctx.arc(g.x(c), cy, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (SINGLE_DOTS.includes(f)) {
       ctx.beginPath();
-      ctx.arc((g.left + g.right) / 2, cy, 4.5, 0, Math.PI * 2);
+      ctx.arc((g.boardLeft + g.boardRight) / 2, cy, 4.5, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -269,12 +276,12 @@ function draw() {
     ctx.strokeStyle = PALETTE.fret;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(g.left, fy);
-    ctx.lineTo(g.right, fy);
+    ctx.moveTo(g.boardLeft, fy);
+    ctx.lineTo(g.boardRight, fy);
     ctx.stroke();
     if (f === 1 || SINGLE_DOTS.includes(f) || DOUBLE_DOTS.includes(f)) {
       ctx.fillStyle = PALETTE.dim;
-      ctx.fillText(String(f), g.left - 8, g.y(f));
+      ctx.fillText(String(f), g.boardLeft - 5, g.y(f));
     }
   }
 
@@ -307,9 +314,9 @@ function draw() {
   // front edge. A line the same shape as a fret was never going to read as the
   // end of the neck.
   ctx.fillStyle = PALETTE.nut;
-  ctx.fillRect(g.left, g.top, g.right - g.left, g.nutH);
+  ctx.fillRect(g.boardLeft, g.top, g.boardRight - g.boardLeft, g.nutH);
   ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
-  ctx.fillRect(g.left, g.top + g.nutH, g.right - g.left, 1.2);
+  ctx.fillRect(g.boardLeft, g.top + g.nutH, g.boardRight - g.boardLeft, 1.2);
 
   // Each string carries on a fraction past the nut and sits in its own slot.
   ctx.textAlign = "center";
@@ -388,7 +395,7 @@ function pluck(ctx, g, x, age, fret, col) {
 function marker(ctx, g, note, { fill, alpha }) {
   const x = g.x(column(note.string));
   const y = g.y(note.fret);
-  const r = Math.min(13, g.colW * 0.34, g.rowH * 0.42);
+  const r = Math.min(13, g.colW * 0.42, g.rowH * 0.42);
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -412,6 +419,18 @@ function marker(ctx, g, note, { fill, alpha }) {
 
 // ── loop ─────────────────────────────────────────────────────────────────────
 
+let complained = false;
+function safely(fn) {
+  try {
+    fn();
+  } catch (err) {
+    if (!complained) {
+      complained = true;
+      console.error("[fretboard] render failed", err);
+    }
+  }
+}
+
 function tick() {
   sync();
   // draw() only paints when the clock has moved, so a pause freezes whatever
@@ -423,7 +442,7 @@ function tick() {
   } else if (currentTime() !== lastT) {
     stalled = 0;
   }
-  draw();
+  safely(draw);
   raf = requestAnimationFrame(tick);
 }
 
