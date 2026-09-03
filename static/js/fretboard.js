@@ -150,7 +150,7 @@ function resize() {
 }
 
 function geometry(w, h) {
-  const left = 26;                 // gutter for fret numbers
+  const left = 34;                 // gutter for fret numbers
   const right = w - 12;
   const top = 22;                  // room for the open-string row above the nut
   const bottom = h - 8;
@@ -215,8 +215,11 @@ function draw() {
     }
   }
 
-  // Frets, and their numbers down the gutter.
-  ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
+  // Frets, and their numbers down the gutter. Only the positions a player
+  // navigates by are labelled -- numbering all twenty turns the gutter into a
+  // column of digits nobody reads, and the inlays already say where you are.
+  const numberSize = Math.max(10, Math.min(13, g.rowH * 0.55));
+  ctx.font = `600 ${numberSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   for (let f = 1; f <= frets; f++) {
@@ -227,8 +230,10 @@ function draw() {
     ctx.moveTo(g.left, fy);
     ctx.lineTo(g.right, fy);
     ctx.stroke();
-    ctx.fillStyle = PALETTE.dim;
-    ctx.fillText(String(f), g.left - 5, g.y(f));
+    if (f === 1 || SINGLE_DOTS.includes(f) || DOUBLE_DOTS.includes(f)) {
+      ctx.fillStyle = PALETTE.dim;
+      ctx.fillText(String(f), g.left - 8, g.y(f));
+    }
   }
 
   // The nut: thicker than a fret, because it is the one the hand references.
@@ -313,7 +318,7 @@ function pluck(ctx, g, x, age, fret, col) {
 function marker(ctx, g, note, { fill, alpha }) {
   const x = g.x(column(note.string));
   const y = g.y(note.fret);
-  const r = Math.min(12, g.colW * 0.34);
+  const r = Math.min(13, g.colW * 0.34, g.rowH * 0.42);
 
   ctx.save();
   ctx.globalAlpha = alpha;
