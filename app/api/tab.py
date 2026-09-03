@@ -82,7 +82,11 @@ async def get_bass_tab_text(job_id: str, refresh: bool = Query(default=False)):
         title=title,
         sections=list(getattr(job, "sections", None) or []) if job else None,
         bpm=getattr(job, "bpm", None) if job else None,
-        key=(f"{job.key} {scale}".strip() if job and getattr(job, "key", None) else None),
+        # The registry's key already carries its mode ("G maj"), so appending
+        # the scale gives "G maj Major". Only a bare note name needs it.
+        key=(job.key if " " in job.key else f"{job.key} {scale}".strip())
+        if job and getattr(job, "key", None)
+        else None,
     )
     name = f"{_slug(title) or 'bass'}_tab.txt"
     return PlainTextResponse(
