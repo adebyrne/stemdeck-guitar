@@ -29,6 +29,13 @@ const DOUBLE_DOTS = [12, 24];
 // How far ahead a note is still worth showing. Longer than this and the ghost
 // is noise rather than preparation.
 const LOOKAHEAD_SEC = 2.5;
+// A plucked string keeps moving after the attack. Real bass strings run at
+// 41-100 Hz, which at 60 frames a second aliases into a mess -- so the motion
+// is drawn at a legible fraction of it and read as vibration rather than
+// measured. It decays like the real thing, which is the part the eye believes.
+const RING_SEC = 0.55;
+const RING_DECAY = 0.22;
+const RING_AMPLITUDE = 3.6;
 
 let data = null;
 let jobId = null;
@@ -43,6 +50,10 @@ let lastT = null;
 let lastData = null;
 let lastSize = "";
 let dirty = true;
+// column -> {attack, fret}: which strings are still sounding, and from which
+// fret, since the vibrating length runs from the fretted point to the bridge.
+const ringing = new Map();
+let stalled = 0;
 
 const css = getComputedStyle(document.documentElement);
 const colour = (name, fallback) => (css.getPropertyValue(name) || "").trim() || fallback;
@@ -50,6 +61,7 @@ const PALETTE = {
   bg: colour("--panel", "#131a1f"),
   neck: colour("--bg-2", "#0f1418"),
   wire: colour("--border-strong", "#2e3942"),
+  string: colour("--muted", "#8a939c"),
   faint: colour("--border", "#232c34"),
   text: colour("--fg", "#e8ecf0"),
   dim: colour("--muted", "#8a939c"),
@@ -227,22 +239,32 @@ function draw() {
   ctx.lineTo(g.right, g.top + 1);
   ctx.stroke();
 
+  const { current, upcoming } = cursor ? cursor(t) : { current: null, upcoming: [] };
+  if (current) ringing.set(column(current.string), { attack: current.t, fret: current.fret });
+  for (const [col, ring] of ringing) {
+    const age = t - ring.attack;
+    if (age < 0 || age > RING_SEC) ringing.delete(col);
+  }
+
   // Strings, thickest on the left, and their names above the nut.
   ctx.textAlign = "center";
   for (let c = 0; c < 4; c++) {
     const x = Math.round(g.x(c)) + 0.5;
-    ctx.strokeStyle = PALETTE.wire;
-    ctx.lineWidth = 2.6 - c * 0.5;
-    ctx.beginPath();
-    ctx.moveTo(x, g.top);
-    ctx.lineTo(x, g.bottom);
-    ctx.stroke();
+    ctx.strokeStyle = PALETTE.string;
+    ctx.lineWidth = 4.4 - c * 0.75;
+    ctx.lineJoin = "round";
+    const ring = ringing.get(c);
+    if (ring) pluck(ctx, g, x, t - ring.attack, ring.fret, c);
+    else {
+      ctx.beginPath();
+      ctx.moveTo(x, g.top);
+      ctx.lineTo(x, g.bottom);
+      ctx.stroke();
+    }
     ctx.fillStyle = PALETTE.dim;
     ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.fillText(STRING_NAMES[c], x, 8);
   }
-
-  const { current, upcoming } = cursor ? cursor(t) : { current: null, upcoming: [] };
 
   // What is coming, faintest first, so the eye reads the order.
   upcoming.forEach((n, i) => {
@@ -261,6 +283,31 @@ function draw() {
       ? `${noteName(current.midi)} · ${STRING_NAMES[column(current.string)]} string · ${current.fret === 0 ? "open" : "fret " + current.fret}`
       : "";
   }
+}
+
+/** A struck string, drawn in its fundamental mode.
+ *
+ * The moving part runs from the fretted point to the bridge -- above the
+ * finger the string is dead, which is why the wobble starts at the fret rather
+ * than at the nut. Amplitude follows sin(pi*u) along that length, so the ends
+ * stay pinned and the belly does the moving, and decays exponentially from the
+ * attack.
+ */
+function pluck(ctx, g, x, age, fret, col) {
+  const yTop = fret === 0 ? g.top : g.fretLineY(fret);
+  const yBottom = g.bottom;
+  const amp = RING_AMPLITUDE * Math.exp(-age / RING_DECAY);
+  const swing = Math.sin(age * (9 + col * 1.6) * Math.PI * 2);
+
+  ctx.beginPath();
+  ctx.moveTo(x, g.top);
+  ctx.lineTo(x, yTop);
+  const steps = 20;
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    ctx.lineTo(x + amp * Math.sin(Math.PI * u) * swing, yTop + (yBottom - yTop) * u);
+  }
+  ctx.stroke();
 }
 
 function marker(ctx, g, note, { fill, alpha }) {
@@ -292,6 +339,15 @@ function marker(ctx, g, note, { fill, alpha }) {
 
 function tick() {
   sync();
+  // draw() only paints when the clock has moved, so a pause freezes whatever
+  // was on screen -- including a string caught mid-swing. Let the strings
+  // settle once the transport has clearly stopped.
+  if (currentTime() === lastT && ringing.size && ++stalled > 3) {
+    ringing.clear();
+    dirty = true;
+  } else if (currentTime() !== lastT) {
+    stalled = 0;
+  }
   draw();
   raf = requestAnimationFrame(tick);
 }
