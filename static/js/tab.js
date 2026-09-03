@@ -63,6 +63,7 @@ const colour = (name, fallback) => (css.getPropertyValue(name) || "").trim() || 
 const PALETTE = {
   bg: colour("--panel", "#131a1f"),
   line: colour("--border-strong", "#2e3942"),
+  string: colour("--muted-2", "#5d666e"),
   faint: colour("--border", "#232c34"),
   text: colour("--fg", "#e8ecf0"),
   dim: colour("--muted", "#8a939c"),
@@ -267,16 +268,19 @@ function draw() {
     });
   }
 
-  // String lines and their letters.
-  ctx.strokeStyle = PALETTE.line;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
+  // String lines, gauged like the real thing: the low E is the heaviest line on
+  // the staff and the G the lightest. Drawn one at a time rather than as one
+  // batched path, which is what forced them all to the same weight -- and at
+  // that weight they read as a faint grid rather than as strings.
   for (let i = 0; i < STRINGS; i++) {
     const y = Math.round(stringY(i, h)) + 0.5;
+    ctx.strokeStyle = PALETTE.string;
+    ctx.lineWidth = 1 + i * 0.5;
+    ctx.beginPath();
     ctx.moveTo(GUTTER, y);
     ctx.lineTo(w, y);
+    ctx.stroke();
   }
-  ctx.stroke();
 
   ctx.fillStyle = PALETTE.bg;
   ctx.fillRect(0, 0, GUTTER, h);
