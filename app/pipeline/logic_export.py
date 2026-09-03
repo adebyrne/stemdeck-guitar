@@ -307,7 +307,10 @@ def build_logic_zip(
         if tab is not None:
             from app.pipeline.bass_tab import tab_text
 
-            zf.writestr(f"{folder}/{folder}_bass_tab.txt", tab_text(tab, title=title))
+            zf.writestr(
+                f"{folder}/{folder}_bass_tab.txt",
+                tab_text(tab, title=title, sections=sections, bpm=bpm),
+            )
         zf.writestr(
             f"{folder}/READ ME — Import into Logic.txt",
             README.format(

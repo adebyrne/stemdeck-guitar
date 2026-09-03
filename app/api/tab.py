@@ -76,7 +76,14 @@ async def get_bass_tab_text(job_id: str, refresh: bool = Query(default=False)):
     data = await _tab_for(job_id, refresh)
     job = registry_get(job_id)
     title = (job.title if job else "") or ""
-    text = tab_text(data, title=title)
+    scale = getattr(job, "scale", None) if job else None
+    text = tab_text(
+        data,
+        title=title,
+        sections=list(getattr(job, "sections", None) or []) if job else None,
+        bpm=getattr(job, "bpm", None) if job else None,
+        key=(f"{job.key} {scale}".strip() if job and getattr(job, "key", None) else None),
+    )
     name = f"{_slug(title) or 'bass'}_tab.txt"
     return PlainTextResponse(
         text,

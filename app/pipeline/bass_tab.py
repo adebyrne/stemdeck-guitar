@@ -431,25 +431,63 @@ def bass_tab(job_dir: Path, job_id: str = "", *, refresh: bool = False) -> dict:
 # ── plain-text tab ───────────────────────────────────────────────────────────
 
 
-def tab_text(data: dict, title: str = "", width: int = 76) -> str:
-    """ASCII tab, barred off the beat grid.
+def _mmss(t: float) -> str:
+    t = max(0, int(round(t)))
+    return f"{t // 60}:{t % 60:02d}"
+
+
+def _section_at(t: float, sections: list[dict] | None) -> str:
+    """The name of the section a bar falls in, or "" when the song has none."""
+    for s in sections or []:
+        try:
+            if float(s.get("start", 0)) <= t < float(s.get("end", 0)):
+                return str(s.get("name") or s.get("kind") or "").strip()
+        except (TypeError, ValueError):
+            continue
+    return ""
+
+
+def tab_text(
+    data: dict,
+    title: str = "",
+    width: int = 76,
+    *,
+    sections: list[dict] | None = None,
+    bpm: float | None = None,
+    key: str | None = None,
+) -> str:
+    """ASCII tab, barred off the beat grid and labelled so you can find your place.
 
     Laid out bar by bar rather than by wall-clock characters: a fixed
     pixels-per-second mapping produces a valid-looking wall of dashes that no
     player can read, because nothing lines up with where the beats are.
+
+    Bar numbers and timestamps sit above each staff, and a new section always
+    starts a new staff line, because the complaint about a page of tab is never
+    that the notes are wrong -- it is not knowing where you are in the song.
     """
     notes = data.get("notes") or []
     bars = data.get("bars") or []
     names = data.get("tuning") or list(STRING_NAMES)
 
-    header = []
+    head: list[str] = []
     if title:
-        header.append(title)
-    header.append("Bass tab — transcribed by StemDeck. Verify by ear before trusting it.")
-    header.append("")
+        head.append(title)
+    facts = []
+    if bpm:
+        facts.append(f"{int(round(float(bpm)))} BPM")
+    if key:
+        facts.append(str(key))
+    facts.append("4-string bass, standard tuning (E A D G)")
+    if data.get("duration"):
+        facts.append(_mmss(float(data["duration"])))
+    head.append(" | ".join(facts))
+    head.append("Transcribed from the separated bass stem by StemDeck.")
+    head.append("Machine transcription -- check it by ear before you learn it.")
+    head.append("")
 
     if not notes:
-        return "\n".join(header + ["(no bass line detected in this stem)", ""])
+        return "\n".join(head + ["(no bass line detected in this stem)", ""])
 
     if not bars:
         bars = [{"t": 0.0, "beat": 0, "beats": 4}]
@@ -459,43 +497,63 @@ def tab_text(data: dict, title: str = "", width: int = 76) -> str:
     # so a 12th-fret note cannot be misread as a 1 followed by a 2.
     SUB = 4
     CELL = 2
-    bar_bounds = []
-    for i, b in enumerate(bars):
-        end = bars[i + 1]["t"] if i + 1 < len(bars) else (data.get("duration") or notes[-1]["t"] + notes[-1]["d"])
-        bar_bounds.append((b["t"], end, max(1, int(b.get("beats", 4))) * SUB))
+    LABEL = 2  # "G|"
+    end_of_song = data.get("duration") or (notes[-1]["t"] + notes[-1]["d"])
 
-    blocks: list[list[str]] = []
-    for start, end, cells in bar_bounds:
-        span = max(1e-6, end - start)
+    blocks = []
+    for i, b in enumerate(bars):
+        start_t = b["t"]
+        end_t = bars[i + 1]["t"] if i + 1 < len(bars) else end_of_song
+        cells = max(1, int(b.get("beats", 4))) * SUB
+        span = max(1e-6, end_t - start_t)
         grid = [["-" * CELL] * cells for _ in names]
         for n in notes:
-            if not (start <= n["t"] < end):
+            if not (start_t <= n["t"] < end_t):
                 continue
-            cell = min(cells - 1, int(round((n["t"] - start) / span * cells)))
+            cell = min(cells - 1, int(round((n["t"] - start_t) / span * cells)))
             grid[n["string"]][cell] = str(n["fret"]).ljust(CELL, "-")[:CELL]
-        blocks.append(["".join(row) for row in grid])
+        blocks.append(
+            {
+                "rows": ["".join(row) for row in grid],
+                "number": i + 1,
+                "t": start_t,
+                "section": _section_at(start_t, sections),
+            }
+        )
 
-    # Wrap bars into staff-width lines.
     lines: list[str] = []
-    row_bars: list[list[str]] = []
+    row: list[dict] = []
     row_width = 0
-    label_w = 2
 
     def flush():
-        if not row_bars:
+        nonlocal row, row_width
+        if not row:
             return
+        # Bar numbers, each sitting over the bar it belongs to.
+        marks = " " * LABEL
+        for bar in row:
+            marks += str(bar["number"]).ljust(len(bar["rows"][0]) + 1)
+        lines.append(f"{marks.rstrip()}".ljust(LABEL + row_width) + f"  [{_mmss(row[0]['t'])}]")
         for si, name in enumerate(names):
-            cells = "|".join(bar[si] for bar in row_bars)
-            lines.append(f"{name}|{cells}|")
+            lines.append(f"{name}|" + "|".join(bar["rows"][si] for bar in row) + "|")
         lines.append("")
+        row, row_width = [], 0
 
+    current_section = None
     for block in blocks:
-        w = len(block[0]) + 1
-        if row_width and label_w + row_width + w > width:
+        if block["section"] != current_section:
+            current_section = block["section"]
             flush()
-            row_bars, row_width = [], 0
-        row_bars.append(block)
+            if current_section:
+                banner = f"== {current_section.upper()} "
+                lines.append(banner + "=" * max(0, width - len(banner)))
+                lines.append("")
+        w = len(block["rows"][0]) + 1
+        if row_width and LABEL + row_width + w > width:
+            flush()
+        row.append(block)
         row_width += w
     flush()
 
-    return "\n".join(header + lines)
+    lines.append("Each bar is split into 16th notes; 0 is an open string.")
+    return "\n".join(head + lines)
