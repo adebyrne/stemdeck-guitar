@@ -63,25 +63,29 @@
 }
 .tablane-canvas { display: block; width: 100%; height: 100%; }
 
-/* The toggle lives in the ruler row next to the mixer header. */
-.tab-toggle {
-  height: 24px;
-  padding: 0 10px;
-  margin-right: 10px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--fg-2);
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+/* The switch, on the Bass lane, under its name. Reverse-filled in the stem's
+   own colour so it reads as belonging to that track rather than to the chrome
+   -- dimmed when off, full when the lane is showing. */
+.tab-chip {
+  align-self: flex-start;
+  margin-top: 3px;
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.5;
+  color: #0b0f12;
+  background: var(--bass);
+  border: 0;
+  border-radius: 3px;
+  opacity: 0.42;
   cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+  transition: opacity var(--t-fast), box-shadow var(--t-fast);
 }
-.tab-toggle:hover { background: var(--panel-3); color: var(--fg); }
-.tab-toggle[aria-pressed="true"] {
-  background: var(--gold-soft);
-  border-color: var(--gold-line);
-  color: var(--gold-bright);
+.tab-chip:hover { opacity: 0.72; }
+.tab-chip.on {
+  opacity: 1;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bass) 45%, transparent);
 }
+.tab-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }

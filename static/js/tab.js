@@ -16,7 +16,9 @@ import * as tabData from "./tabData.js";
 const panel = document.getElementById("bass-tab");
 const canvas = document.getElementById("tab-canvas");
 const statusEl = document.getElementById("tab-status");
-const toggleBtn = document.getElementById("tab-toggle");
+// The toggle lives on the Bass lane in the mixer, not in the chrome: the tab
+// belongs to that stem, so its switch belongs on that stem's row.
+let chip = null;
 const closeBtn = document.getElementById("tab-close");
 const exportBtn = document.getElementById("tab-export");
 const redoBtn = document.getElementById("tab-redo");
@@ -256,7 +258,7 @@ function tick() {
 function setOpen(next) {
   open = next;
   if (panel) panel.hidden = !next;
-  toggleBtn?.setAttribute("aria-pressed", String(next));
+  syncChip();
   if (next) {
     ensureLoaded();
     if (!raf) raf = requestAnimationFrame(tick);
@@ -266,7 +268,42 @@ function setOpen(next) {
   }
 }
 
-toggleBtn?.addEventListener("click", () => setOpen(!open));
+function syncChip() {
+  if (!chip) return;
+  chip.setAttribute("aria-pressed", String(open));
+  chip.classList.toggle("on", open);
+}
+
+/** Put the TAB switch under the Bass lane's name, and keep it there.
+ *
+ * The mixer rebuilds its rows whenever the track or the stem selection
+ * changes, which throws the button away with them -- hence the observer
+ * rather than a one-time insert. */
+function mountChip() {
+  const row = document.querySelector('.lane-header[data-stem="bass"]');
+  if (!row) return;
+  const host = row.querySelector(".lane-name-vu") || row;
+  if (chip && host.contains(chip)) {
+    syncChip();
+    return;
+  }
+  chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "tab-chip";
+  chip.textContent = "TAB";
+  chip.title = "Show this bass line as scrolling tablature";
+  chip.setAttribute("aria-controls", "bass-tab");
+  chip.addEventListener("click", (event) => {
+    event.stopPropagation();   // the lane row has its own click handling
+    setOpen(!open);
+  });
+  host.appendChild(chip);
+  syncChip();
+}
+
+const mixerHost = document.querySelector(".mixer-column") || document.getElementById("mixer");
+if (mixerHost) new MutationObserver(mountChip).observe(mixerHost, { childList: true, subtree: true });
+mountChip();
 closeBtn?.addEventListener("click", () => setOpen(false));
 redoBtn?.addEventListener("click", () => state.currentJobId && load(state.currentJobId, { refresh: true }));
 exportBtn?.addEventListener("click", () => {
