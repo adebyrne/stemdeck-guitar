@@ -620,21 +620,30 @@
 
           </div><!-- /.daw-content -->
 
-          <!-- ══ BASS TAB — scrolling tablature under the lanes ══ -->
-          <section class="tablane" id="bass-tab" aria-label="Bass tablature" hidden>
-            <div class="tablane-head">
-              <span class="tablane-title">Bass TAB</span>
-              <span class="tablane-status" id="tab-status"></span>
-              <div class="tablane-actions">
-                <button class="tablane-btn" data-role="zoom" id="tab-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-                <button class="tablane-btn" data-role="zoom" id="tab-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
-                <button class="tablane-btn" id="tab-export" type="button" title="Download this tab as a text file">Export TXT</button>
-                <button class="tablane-btn" id="tab-redo" type="button" title="Transcribe again from the bass stem">Re-analyse</button>
-                <button class="tablane-btn" id="tab-close" type="button" title="Hide the tab lane">Close</button>
+          <!-- ══ BASS VIEW — the neck and the tab, side by side ══ -->
+          <section class="bassview" id="bass-view" aria-label="Bass view" hidden>
+            <div class="bassview-grip" id="bassview-grip" role="separator" aria-orientation="horizontal"
+                 tabindex="0" aria-label="Resize the bass view" title="Drag to resize"></div>
+            <div class="bassview-head">
+              <span class="bassview-title">Bass</span>
+              <span class="bassview-status" id="tab-status"></span>
+              <div class="bassview-actions">
+                <button class="bassview-btn" id="tab-rotate" type="button" title="Rotate the neck 90°">Rotate</button>
+                <span class="bassview-sep" aria-hidden="true"></span>
+                <button class="bassview-btn" id="tab-follow" type="button" aria-pressed="true" title="Keep the view locked to the playhead">Follow</button>
+                <button class="bassview-btn" data-role="zoom" id="tab-zoom-out" type="button" title="Zoom the tab out" aria-label="Zoom out">−</button>
+                <button class="bassview-btn" data-role="zoom" id="tab-zoom-in" type="button" title="Zoom the tab in" aria-label="Zoom in">+</button>
+                <span class="bassview-sep" aria-hidden="true"></span>
+                <button class="bassview-btn" id="tab-export" type="button" title="Download this tab as a text file">Export TXT</button>
+                <button class="bassview-btn" id="tab-redo" type="button" title="Transcribe again from the bass stem">Re-analyse</button>
+                <button class="bassview-btn" id="tab-close" type="button" title="Close the bass view">Close</button>
               </div>
             </div>
-            <div class="tablane-body">
-              <canvas class="tablane-canvas" id="tab-canvas"></canvas>
+            <div class="bassview-body">
+              <div class="bassview-fret" id="bassview-fret"></div>
+              <div class="bassview-tab">
+                <canvas class="bassview-canvas" id="tab-canvas"></canvas>
+              </div>
             </div>
           </section>
 

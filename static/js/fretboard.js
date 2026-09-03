@@ -11,6 +11,7 @@
 
 import * as state from "./state.js";
 import * as tabData from "./tabData.js";
+import { storeGet, storeSet } from "./utils.js";
 
 const panel = document.getElementById("fretboard");
 const canvas = document.getElementById("fretboard-canvas");
@@ -54,14 +55,39 @@ let dirty = true;
 // fret, since the vibrating length runs from the fretted point to the bridge.
 const ringing = new Map();
 let stalled = 0;
+// 0 is nut-at-the-top. The neck is drawn in its own upright coordinate space
+// and the whole thing is turned by the canvas transform, so every measurement
+// below stays in one orientation no matter which way it ends up facing.
+let rotation = 0;
+const ROTATION_KEY = "stemdeck.fretboard.rotation";
+storeGet(ROTATION_KEY, 0).then((r) => {
+  rotation = Number(r) % 360 || 0;
+  dirty = true;
+});
+
+/** Turn the neck a quarter turn. Exported so the bass view's button can call it. */
+export function rotate(by = 90) {
+  rotation = (((rotation + by) % 360) + 360) % 360;
+  storeSet(ROTATION_KEY, rotation);
+  dirty = true;
+  draw();
+}
 
 const css = getComputedStyle(document.documentElement);
 const colour = (name, fallback) => (css.getPropertyValue(name) || "").trim() || fallback;
 const PALETTE = {
   bg: colour("--panel", "#131a1f"),
   neck: colour("--bg-2", "#0f1418"),
+  // Three weights, so nothing is mistaken for anything else: strings are the
+  // brightest and fattest, fretwire is a thinner cool line across them, and
+  // the inlays sit back in the wood.
+  string: colour("--fg-2", "#c2c9d1"),
+  // Bone, not theme white: the nut is a piece of material, and reading as one
+  // is what separates it from every other line on the neck.
+  nut: "#ded6c2",
+  fret: colour("--muted", "#8a939c"),
+  inlay: colour("--muted-2", "#5d666e"),
   wire: colour("--border-strong", "#2e3942"),
-  string: colour("--muted", "#8a939c"),
   faint: colour("--border", "#232c34"),
   text: colour("--fg", "#e8ecf0"),
   dim: colour("--muted", "#8a939c"),
@@ -155,17 +181,22 @@ function geometry(w, h) {
   const top = 22;                  // room for the open-string row above the nut
   const bottom = h - 8;
   const colW = (right - left) / 4;
+  const nutH = 5;
   return {
     left,
     right,
     top,
     bottom,
     colW,
+    nutH,
+    // Where the speaking length of the string begins: the front edge of the
+    // nut, not the top of the board.
+    stringTop: top + nutH,
     rowH: (bottom - top) / frets,
     x: (col) => left + colW * (col + 0.5),
     // Frets are drawn as bands; a note sits in the middle of its band, and an
     // open string sits above the nut entirely.
-    y: (fret) => (fret === 0 ? top - 11 : top + (bottom - top) * ((fret - 0.5) / frets)),
+    y: (fret) => (fret === 0 ? top - 12 : top + (bottom - top) * ((fret - 0.5) / frets)),
     fretLineY: (fret) => top + (bottom - top) * (fret / frets),
   };
 }
@@ -178,7 +209,7 @@ function draw() {
   const w = canvas.width / dpr;
   const h = canvas.height / dpr;
   const t = currentTime();
-  const size = `${w}x${h}`;
+  const size = `${w}x${h}|${rotation}`;
   if (!dirty && t === lastT && data === lastData && size === lastSize) return;
   dirty = false;
   lastT = t;
@@ -186,31 +217,42 @@ function draw() {
   lastSize = size;
 
   const ctx = canvas.getContext("2d");
-  const g = geometry(w, h);
+  // A quarter turn swaps which dimension is the neck's length; everything
+  // after this works in that upright space and never has to know.
+  const turned = rotation === 90 || rotation === 270;
+  const lw = turned ? h : w;
+  const lh = turned ? w : h;
+  const g = geometry(lw, lh);
 
   ctx.save();
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = PALETTE.bg;
   ctx.fillRect(0, 0, w, h);
+  if (rotation) {
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.translate(-lw / 2, -lh / 2);
+  }
+  const h_ = lh;
 
   // Fingerboard
   ctx.fillStyle = PALETTE.neck;
   ctx.fillRect(g.left, g.top, g.right - g.left, g.bottom - g.top);
 
   // Inlays, under the strings so they read as part of the wood.
-  ctx.fillStyle = PALETTE.faint;
+  ctx.fillStyle = PALETTE.inlay;
   for (let f = 1; f <= frets; f++) {
     const cy = g.y(f);
     if (DOUBLE_DOTS.includes(f)) {
       for (const c of [0.5, 2.5]) {
         ctx.beginPath();
-        ctx.arc(g.left + g.colW * (c + 0.5), cy, 3.5, 0, Math.PI * 2);
+        ctx.arc(g.left + g.colW * (c + 0.5), cy, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (SINGLE_DOTS.includes(f)) {
       ctx.beginPath();
-      ctx.arc((g.left + g.right) / 2, cy, 3.5, 0, Math.PI * 2);
+      ctx.arc((g.left + g.right) / 2, cy, 4.5, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -224,8 +266,8 @@ function draw() {
   ctx.textBaseline = "middle";
   for (let f = 1; f <= frets; f++) {
     const fy = Math.round(g.fretLineY(f)) + 0.5;
-    ctx.strokeStyle = PALETTE.wire;
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = PALETTE.fret;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(g.left, fy);
     ctx.lineTo(g.right, fy);
@@ -236,14 +278,6 @@ function draw() {
     }
   }
 
-  // The nut: thicker than a fret, because it is the one the hand references.
-  ctx.strokeStyle = PALETTE.text;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(g.left, g.top + 1);
-  ctx.lineTo(g.right, g.top + 1);
-  ctx.stroke();
-
   const { current, upcoming } = cursor ? cursor(t) : { current: null, upcoming: [] };
   if (current) ringing.set(column(current.string), { attack: current.t, fret: current.fret });
   for (const [col, ring] of ringing) {
@@ -251,24 +285,60 @@ function draw() {
     if (age < 0 || age > RING_SEC) ringing.delete(col);
   }
 
-  // Strings, thickest on the left, and their names above the nut.
-  ctx.textAlign = "center";
+  // Strings, thickest on the left. Drawn before the nut so the nut can sit on
+  // top of them and the slots can be cut back in over it.
+  const gauge = (c) => 4.4 - c * 0.75;
   for (let c = 0; c < 4; c++) {
     const x = Math.round(g.x(c)) + 0.5;
     ctx.strokeStyle = PALETTE.string;
-    ctx.lineWidth = 4.4 - c * 0.75;
+    ctx.lineWidth = gauge(c);
     ctx.lineJoin = "round";
     const ring = ringing.get(c);
     if (ring) pluck(ctx, g, x, t - ring.attack, ring.fret, c);
     else {
       ctx.beginPath();
-      ctx.moveTo(x, g.top);
+      ctx.moveTo(x, g.stringTop);
       ctx.lineTo(x, g.bottom);
       ctx.stroke();
     }
+  }
+
+  // The nut: a bar of bone the strings are seated in, with a shadow under its
+  // front edge. A line the same shape as a fret was never going to read as the
+  // end of the neck.
+  ctx.fillStyle = PALETTE.nut;
+  ctx.fillRect(g.left, g.top, g.right - g.left, g.nutH);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+  ctx.fillRect(g.left, g.top + g.nutH, g.right - g.left, 1.2);
+
+  // Each string carries on a fraction past the nut and sits in its own slot.
+  ctx.textAlign = "center";
+  for (let c = 0; c < 4; c++) {
+    const x = Math.round(g.x(c)) + 0.5;
+    const width = gauge(c);
+    ctx.strokeStyle = PALETTE.string;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(x, g.top - 7);
+    ctx.lineTo(x, g.top);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(24, 26, 28, 0.55)";   // the groove
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(x, g.top);
+    ctx.lineTo(x, g.top + g.nutH);
+    ctx.stroke();
+    ctx.strokeStyle = PALETTE.string;             // the string down inside it
+    ctx.lineWidth = Math.max(1, width * 0.55);
+    ctx.beginPath();
+    ctx.moveTo(x, g.top);
+    ctx.lineTo(x, g.top + g.nutH);
+    ctx.stroke();
+
     ctx.fillStyle = PALETTE.dim;
     ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillText(STRING_NAMES[c], x, 8);
+    ctx.fillText(STRING_NAMES[c], x, 7);
   }
 
   // What is coming, faintest first, so the eye reads the order.
@@ -299,7 +369,7 @@ function draw() {
  * attack.
  */
 function pluck(ctx, g, x, age, fret, col) {
-  const yTop = fret === 0 ? g.top : g.fretLineY(fret);
+  const yTop = fret === 0 ? g.stringTop : g.fretLineY(fret);
   const yBottom = g.bottom;
   const amp = RING_AMPLITUDE * Math.exp(-age / RING_DECAY);
   const swing = Math.sin(age * (9 + col * 1.6) * Math.PI * 2);

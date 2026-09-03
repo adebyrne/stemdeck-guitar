@@ -12,14 +12,21 @@
 
 import * as state from "./state.js";
 import * as tabData from "./tabData.js";
+import { rotate as rotateFretboard } from "./fretboard.js";
+import { storeGet, storeSet } from "./utils.js";
 
-const panel = document.getElementById("bass-tab");
+const panel = document.getElementById("bass-view");
 const canvas = document.getElementById("tab-canvas");
 const statusEl = document.getElementById("tab-status");
 // The toggle lives on the Bass lane in the mixer, not in the chrome: the tab
 // belongs to that stem, so its switch belongs on that stem's row.
 let chip = null;
 const closeBtn = document.getElementById("tab-close");
+const rotateBtn = document.getElementById("tab-rotate");
+const followBtn = document.getElementById("tab-follow");
+const grip = document.getElementById("bassview-grip");
+const fretSlot = document.getElementById("bassview-fret");
+const HEIGHT_KEY = "stemdeck.bassview.height";
 const exportBtn = document.getElementById("tab-export");
 const redoBtn = document.getElementById("tab-redo");
 const zoomInBtn = document.getElementById("tab-zoom-in");
@@ -30,16 +37,22 @@ const GUTTER = 30;            // left column holding the string letters
 const PLAYHEAD_FRAC = 0.28;   // where "now" sits across the lane
 const MIN_PPS = 30;
 const MAX_PPS = 420;
+// The bass waveform keeps its place above the notation, on the same time axis,
+// so the shape you can hear and the notes you have to play are one picture.
+const WAVE_FRAC = 0.34;
 
 let data = null;      // the transcription for `loadedJobId`
 let loadedJobId = null;
 let loading = false;
 let open = false;
 let raf = null;
-let inlineCanvas = null;   // the canvas that lives in the bass lane
-let controls = null;
 let pps = 120;        // pixels per second
 let dpr = 1;
+let peaks = null;      // [min, max] buckets for the bass stem
+let peaksJob = null;
+// Seconds of scroll away from the playhead. Zero means the view follows the
+// music; dragging pushes it off and the Follow button brings it back.
+let pan = 0;
 // Paint only when the picture would differ — see fretboard.js for why an
 // idle redraw every frame is not free on a machine decoding six stems.
 let lastKey = "";
@@ -96,6 +109,21 @@ async function load(jobId, { refresh = false } = {}) {
   }
 }
 
+async function ensurePeaks(jobId) {
+  if (!jobId || jobId === peaksJob) return;
+  peaksJob = jobId;
+  peaks = null;
+  try {
+    const all = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/stems/peaks.json`).then((r) =>
+      r.ok ? r.json() : null,
+    );
+    if (jobId === peaksJob) peaks = all?.bass ?? null;
+  } catch {
+    peaks = null;   // the strip is a nicety; the tab does not depend on it
+  }
+  lastKey = "";
+}
+
 function ensureLoaded() {
   const jobId = state.currentJobId;
   if (!jobId) {
@@ -105,55 +133,22 @@ function ensureLoaded() {
     draw();
     return;
   }
+  ensurePeaks(jobId);
   if (jobId !== loadedJobId || (!data && !loading)) load(jobId);
 }
 
 // ── drawing ──────────────────────────────────────────────────────────────────
 
-/** The bass waveform lane, when the studio has one on screen. */
-function bassLane() {
-  return document.querySelector('.stem-waveform-row[data-stem="bass"]');
-}
-
-/** Put the tab where the bass audio is: in that lane, instead of its waveform.
+/** The fretboard lives in the sidebar until the bass view wants it.
  *
- * The lane's contents are rewritten whenever peaks are redrawn, so the canvas
- * is re-attached rather than attached once -- one containment check per frame
- * is cheaper than watching the subtree for changes.
+ * Moved rather than duplicated: two canvases drawing the same neck on every
+ * frame is twice the work for a picture that can only be looked at once.
  */
-function inlineHost() {
-  const row = bassLane();
-  if (!open || !row) {
-    if (inlineCanvas?.isConnected) inlineCanvas.remove();
-    if (controls?.isConnected) controls.remove();
-    document.querySelectorAll(".tab-in-lane").forEach((el) => el.classList.remove("tab-in-lane"));
-    return null;
-  }
-  row.classList.add("tab-in-lane");
-  if (!inlineCanvas) {
-    inlineCanvas = document.createElement("canvas");
-    inlineCanvas.className = "tablane-inline";
-  }
-  if (!row.contains(inlineCanvas)) row.appendChild(inlineCanvas);
-  if (!controls) {
-    controls = document.createElement("div");
-    controls.className = "tablane-controls";
-    for (const [label, title, fn] of [
-      ["\u2212", "Zoom out", () => { pps = Math.max(MIN_PPS, pps / 1.35); lastKey = ""; }],
-      ["+", "Zoom in", () => { pps = Math.min(MAX_PPS, pps * 1.35); lastKey = ""; }],
-      ["TXT", "Download this tab as text", () => state.currentJobId && window.open(`/api/jobs/${encodeURIComponent(state.currentJobId)}/bass-tab.txt`, "_blank")],
-      ["\u21ba", "Transcribe again", () => state.currentJobId && load(state.currentJobId, { refresh: true })],
-    ]) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = label;
-      b.title = title;
-      b.addEventListener("click", (e) => { e.stopPropagation(); fn(); draw(); });
-      controls.appendChild(b);
-    }
-  }
-  if (!row.contains(controls)) row.appendChild(controls);
-  return inlineCanvas;
+function homeFretboard(intoView) {
+  const fret = document.getElementById("fretboard");
+  if (!fret || !fretSlot) return;
+  const wanted = intoView ? fretSlot : document.querySelector(".sidebar-body");
+  if (wanted && fret.parentElement !== wanted) wanted.appendChild(fret);
 }
 
 function resize(canvas) {
@@ -182,21 +177,15 @@ function stringY(i, h) {
 }
 
 function draw() {
-  if (!open) return;
-  const inline = inlineHost();
-  const target = inline || canvas;
-  // The full-height panel is the fallback for when there is no bass lane on
-  // screen at all (no track, or the stem was not extracted).
-  if (panel) panel.hidden = !!inline;
-  if (!target) return;
-  resize(target);
-  const w = target.width / dpr;
-  const h = target.height / dpr;
+  if (!open || !canvas) return;
+  resize(canvas);
+  const w = canvas.width / dpr;
+  let h = canvas.height / dpr;
   const t0 = currentTime();
-  const key = `${t0}|${pps}|${w}x${h}|${data ? data.notes?.length : -1}|${loading}|${!!inline}`;
+  const key = `${t0}|${pps}|${pan}|${w}x${h}|${data ? data.notes?.length : -1}|${loading}|${!!peaks}`;
   if (key === lastKey) return;
   lastKey = key;
-  const ctx = target.getContext("2d");
+  const ctx = canvas.getContext("2d");
 
   ctx.save();
   ctx.scale(dpr, dpr);
@@ -299,13 +288,20 @@ function draw() {
     ctx.fillText(data ? "No bass line detected in this stem" : "Loading…", (w + GUTTER) / 2, h / 2);
   }
 
-  // Playhead last: it is the one thing that must never be occluded.
-  ctx.strokeStyle = PALETTE.accent;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(Math.round(playX) + 0.5, 4);
-  ctx.lineTo(Math.round(playX) + 0.5, h - 3);
-  ctx.stroke();
+  ctx.restore();   // back out of the tab's half
+
+  // Playhead last, over both halves: it is the one thing that must never be
+  // occluded. It sits where the music is, which is not the middle of the view
+  // once you have scrolled away from it.
+  const px = Math.round(xAt(t)) + 0.5;
+  if (px >= GUTTER && px <= w) {
+    ctx.strokeStyle = PALETTE.accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 2);
+    ctx.lineTo(px, h + waveH - 3);
+    ctx.stroke();
+  }
 
   ctx.restore();
 }
@@ -322,8 +318,8 @@ function tick() {
 function setOpen(next) {
   open = next;
   lastKey = "";
-  if (panel) panel.hidden = true;
-  if (!next) inlineHost();
+  if (panel) panel.hidden = !next;
+  homeFretboard(next);
   syncChip();
   if (next) {
     ensureLoaded();
@@ -373,24 +369,122 @@ mountChip();
 closeBtn?.addEventListener("click", () => setOpen(false));
 redoBtn?.addEventListener("click", () => state.currentJobId && load(state.currentJobId, { refresh: true }));
 exportBtn?.addEventListener("click", () => {
-  if (state.currentJobId) window.open(`/api/jobs/${encodeURIComponent(state.currentJobId)}/bass-tab.txt`, "_blank");
+  if (!state.currentJobId) return;
+  // window.open() here was silently swallowed as a popup, which is why the
+  // file never arrived. The endpoint already sends Content-Disposition, so a
+  // plain anchor click is both simpler and not blockable.
+  const a = document.createElement("a");
+  a.href = `/api/jobs/${encodeURIComponent(state.currentJobId)}/bass-tab.txt`;
+  a.download = "";
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 });
+
+rotateBtn?.addEventListener("click", () => rotateFretboard());
 zoomInBtn?.addEventListener("click", () => { pps = Math.min(MAX_PPS, pps * 1.35); draw(); });
 zoomOutBtn?.addEventListener("click", () => { pps = Math.max(MIN_PPS, pps / 1.35); draw(); });
 
+function setFollowing(on) {
+  pan = on ? 0 : pan;
+  followBtn?.setAttribute("aria-pressed", String(on));
+  followBtn?.classList.toggle("on", on);
+  lastKey = "";
+  draw();
+}
+
+followBtn?.classList.add("on");
+followBtn?.addEventListener("click", () => setFollowing(pan !== 0));
+
+// Wheel: across to scrub through the song, ctrl/cmd to zoom. Trackpads send
+// horizontal deltas of their own, so both gestures land here.
 canvas?.addEventListener("wheel", (e) => {
-  if (!e.ctrlKey && !e.metaKey) return;
   e.preventDefault();
-  pps = Math.max(MIN_PPS, Math.min(MAX_PPS, pps * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+  if (e.ctrlKey || e.metaKey) {
+    pps = Math.max(MIN_PPS, Math.min(MAX_PPS, pps * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+  } else {
+    const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    pan += dx / pps;
+    followBtn?.setAttribute("aria-pressed", "false");
+    followBtn?.classList.remove("on");
+  }
+  lastKey = "";
   draw();
 }, { passive: false });
 
-window.addEventListener("resize", () => draw());
+// Drag left and right to move through the song. Dragging is a deliberate look
+// somewhere else, so it stops the view chasing the playhead until Follow is
+// pressed again.
+canvas?.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  canvas.setPointerCapture(e.pointerId);
+  canvas.classList.add("dragging");
+  const startX = e.clientX;
+  const startPan = pan;
+  const move = (ev) => {
+    pan = startPan - (ev.clientX - startX) / pps;
+    followBtn?.setAttribute("aria-pressed", "false");
+    followBtn?.classList.remove("on");
+    lastKey = "";
+    draw();
+  };
+  const up = () => {
+    canvas.releasePointerCapture(e.pointerId);
+    canvas.classList.remove("dragging");
+    canvas.removeEventListener("pointermove", move);
+    canvas.removeEventListener("pointerup", up);
+  };
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("pointerup", up);
+});
+
+window.addEventListener("resize", () => { lastKey = ""; draw(); });
+
+const MIN_H = 150;
+const MAX_H = 620;
+function setHeight(px, persist) {
+  const h = Math.round(Math.max(MIN_H, Math.min(MAX_H, px)));
+  panel?.style.setProperty("--bassview-h", `${h}px`);
+  lastKey = "";
+  if (persist) storeSet(HEIGHT_KEY, h);
+}
+storeGet(HEIGHT_KEY, null).then((h) => { if (h) setHeight(h, false); });
+
+grip?.addEventListener("pointerdown", (e) => {
+  if (!panel) return;
+  e.preventDefault();
+  const startY = e.clientY;
+  const startH = panel.getBoundingClientRect().height;
+  grip.setPointerCapture(e.pointerId);
+  panel.classList.add("resizing");
+  const move = (ev) => setHeight(startH + (startY - ev.clientY), false);
+  const up = (ev) => {
+    grip.releasePointerCapture(e.pointerId);
+    panel.classList.remove("resizing");
+    grip.removeEventListener("pointermove", move);
+    grip.removeEventListener("pointerup", up);
+    setHeight(startH + (startY - ev.clientY), true);
+  };
+  grip.addEventListener("pointermove", move);
+  grip.addEventListener("pointerup", up);
+});
+
+// Keyboard, for anyone who cannot drag a 9px strip.
+grip?.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  e.preventDefault();
+  const h = panel?.getBoundingClientRect().height ?? 320;
+  setHeight(h + (e.key === "ArrowUp" ? 24 : -24), true);
+});
 
 // A new track invalidates the transcription; reload it only if anyone is looking.
 window.addEventListener("stemdeck:job-loaded", () => {
   data = null;
   loadedJobId = null;
+  pan = 0;
+  followBtn?.setAttribute("aria-pressed", "true");
+  followBtn?.classList.add("on");
   if (open) ensureLoaded();
 });
 

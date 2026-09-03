@@ -1,35 +1,64 @@
 /* ═══════════════════════════════════
-   BASS TAB LANE
-   A strip under the waveforms that scrolls the transcribed bass line past a
-   fixed playhead, so the notation and the audio are the same moment.
+   BASS VIEW
+   The neck on the left, the tab scrolling past a fixed playhead on the right.
+   Sits under the lanes at whatever height the player drags it to.
    ═══════════════════════════════════ */
 
-.tablane {
+.bassview {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  height: 168px;
+  height: var(--bassview-h, 320px);
+  min-height: 150px;
   border-top: 1px solid var(--border);
   background: var(--panel);
+  position: relative;
 }
-.tablane[hidden] { display: none; }
+.bassview[hidden] { display: none; }
 
-.tablane-head {
+/* Drag the top edge. A wide hit area over a thin visible line, because a
+   1px target is a target nobody hits. */
+.bassview-grip {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 9px;
+  cursor: ns-resize;
+  z-index: 4;
+}
+.bassview-grip::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 42px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  transition: background var(--t-fast);
+}
+.bassview-grip:hover::after,
+.bassview-grip:focus-visible::after { background: var(--accent); }
+.bassview.resizing { user-select: none; }
+
+.bassview-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 12px;
+  padding: 7px 12px 6px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
-.tablane-title {
+.bassview-title {
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: var(--fg-2);
+  color: var(--bass);
 }
-.tablane-status {
+.bassview-status {
   font-size: 11px;
   color: var(--muted);
   flex: 1;
@@ -38,11 +67,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tablane-actions { display: flex; align-items: center; gap: 6px; }
+.bassview-actions { display: flex; align-items: center; gap: 6px; }
+.bassview-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 2px;
+}
 
-.tablane-btn {
-  height: 24px;
-  padding: 0 9px;
+.bassview-btn {
+  height: 26px;
+  padding: 0 11px;
   font-size: 11px;
   font-weight: 500;
   color: var(--fg-2);
@@ -50,22 +85,45 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
   cursor: pointer;
+  white-space: nowrap;
   transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
 }
-.tablane-btn:hover { background: var(--panel-3); color: var(--fg); border-color: var(--border-strong); }
-.tablane-btn:disabled { opacity: 0.45; cursor: default; }
-.tablane-btn[data-role="zoom"] { width: 24px; padding: 0; font-size: 13px; }
+.bassview-btn:hover { background: var(--panel-3); color: var(--fg); border-color: var(--border-strong); }
+.bassview-btn:active { transform: scale(0.97); }
+.bassview-btn[data-role="zoom"] { width: 26px; padding: 0; font-size: 13px; }
+.bassview-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
-.tablane-body {
+.bassview-body {
   flex: 1;
   min-height: 0;
-  position: relative;
+  display: flex;
 }
-.tablane-canvas { display: block; width: 100%; height: 100%; }
+/* A third for the neck, two for the tab: the tab is the thing that scrolls
+   and needs the runway. */
+.bassview-fret {
+  flex: 0 0 33%;
+  min-width: 190px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  min-height: 0;
+}
+.bassview-tab { flex: 1; min-width: 0; position: relative; }
+.bassview-canvas { display: block; width: 100%; height: 100%; }
 
-/* The switch, on the Bass lane, under its name. Reverse-filled in the stem's
-   own colour so it reads as belonging to that track rather than to the chrome
-   -- dimmed when off, full when the lane is showing. */
+/* The fretboard moves in here from the sidebar rather than being duplicated,
+   so there is only ever one of it running. */
+.bassview-fret > .fretboard {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  border-top: 0;
+  background: transparent;
+}
+
+/* ── The TAB switch on the Bass lane ── */
+/* Reverse-filled in the stem's own colour so it reads as belonging to that
+   track rather than to the chrome -- dimmed when off, full when showing. */
 .tab-chip {
   align-self: flex-start;
   margin-top: 3px;
@@ -90,44 +148,13 @@
 }
 .tab-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
-/* ── The tab drawn in the bass lane, in place of its waveform ── */
-.stem-waveform-row.tab-in-lane .stem-waveform-svg { display: none; }
-
-.tablane-inline {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
+/* Follow is a state, not an action: lit while the view is locked to the
+   playhead, dark once you have dragged away from it. */
+.bassview-btn.on,
+.bassview-btn[aria-pressed="true"]#tab-follow {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  color: var(--gold-bright);
 }
-
-/* The layer these live in is pointer-events: none so clicks reach the
-   waveform underneath; the buttons have to opt back in. */
-.tablane-controls {
-  position: absolute;
-  top: 3px;
-  right: 6px;
-  display: flex;
-  gap: 3px;
-  pointer-events: auto;
-  opacity: 0;
-  transition: opacity var(--t-fast);
-}
-.stem-waveform-row.tab-in-lane:hover .tablane-controls,
-.tablane-controls:focus-within { opacity: 1; }
-
-.tablane-controls button {
-  min-width: 18px;
-  height: 16px;
-  padding: 0 4px;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--fg-2);
-  background: color-mix(in srgb, var(--panel-2) 88%, transparent);
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  cursor: pointer;
-}
-.tablane-controls button:hover { background: var(--panel-3); color: var(--fg); }
+.bassview-canvas { cursor: grab; }
+.bassview-canvas.dragging { cursor: grabbing; }
