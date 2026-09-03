@@ -188,6 +188,7 @@ function _pcmToAudioBuffer(ctx, pcmData, header) {
 import {
   INPUT_COUNT, ZERO_INPUT, clampPitch, effectivePitch, inputForPitch,
 } from "./pitchBus.js";
+import { createDoubles } from "./laneDouble.js";
 
 export function createChunkedAudioEngine(stems, { onTime, onEnded, context } = {}) {
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -319,6 +320,20 @@ export function createChunkedAudioEngine(stems, { onTime, onEnded, context } = {
   // dip rather than as a click from splicing two different keys together.
   const ROUTE_FADE = 0.006;
   const ROUTE_HOLD = 0.02;
+
+  // Doubling is the same idea in both engines -- a post-fader send onto another
+  // semitone bus -- so it lives in one module and is handed this lane graph.
+  const doubles = createDoubles({
+    ctx,
+    buses,
+    lane: (name) => {
+      const stem = [...stemMap.values()].find((x) => x.controlName === name || x.name === name);
+      return stem ? { gain: stem.gain, pitchable: stem.pitchable } : null;
+    },
+    isPlaying: () => playing,
+    fade: ROUTE_FADE,
+    hold: ROUTE_HOLD,
+  });
 
   /** Connect a stem to the bus for its current transpose. */
   function routeStem(stem, immediate = false) {
@@ -736,6 +751,7 @@ export function createChunkedAudioEngine(stems, { onTime, onEnded, context } = {
     // `playing` flips before the async chunk fetch resolves, so the clock is
     // only trustworthy once _audioStarted is set.
     isClockReady: () => playing && _audioStarted,
+    ...doubles,
     getMasterNode: () => buses[ZERO_INPUT],
     /**
      * Put one mixer lane in a given key.
@@ -798,6 +814,7 @@ export function createChunkedAudioEngine(stems, { onTime, onEnded, context } = {
       .find((stem) => stem.controlName === name)?.analyser ?? null,
     getBuffers: () => new Map(),
     destroy() {
+      doubles.destroyDoubles();
       destroyed = true;
       if (playing) pause();
       else _resetProcessor();

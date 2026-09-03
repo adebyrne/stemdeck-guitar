@@ -22,6 +22,7 @@ const AudioCtx = window.AudioContext || window.webkitAudioContext;
 import {
   INPUT_COUNT, ZERO_INPUT, clampPitch, effectivePitch, inputForPitch,
 } from "./pitchBus.js";
+import { createDoubles } from "./laneDouble.js";
 
 export function createAudioEngine(stems, { onTime, onEnded, context } = {}) {
   // Mobile/iOS only starts audio from a context resumed inside a user gesture.
@@ -315,6 +316,20 @@ export function createAudioEngine(stems, { onTime, onEnded, context } = {}) {
   const ROUTE_HOLD = 0.02;
 
   /** Connect a track to the bus for its current transpose. */
+  // Doubling is the same idea in both engines, so it lives in one module and
+  // is handed whichever lane graph is playing.
+  const doubles = createDoubles({
+    ctx,
+    buses,
+    lane: (name) => {
+      const t = tracks.get(name);
+      return t && !t.visualOnly ? { gain: t.gain, pitchable: t.pitchable } : null;
+    },
+    isPlaying: () => playing,
+    fade: ROUTE_FADE,
+    hold: ROUTE_HOLD,
+  });
+
   function routeTrack(t, immediate = false) {
     if (t.visualOnly) return;
     const target = buses[inputForPitch(effectivePitch(t.name, t.pitch, t.pitchable))];
@@ -341,6 +356,7 @@ export function createAudioEngine(stems, { onTime, onEnded, context } = {}) {
   }
 
   function destroy() {
+    doubles.destroyDoubles();
     destroyed = true;
     stopSources();
     resetProcessor();
@@ -443,6 +459,8 @@ export function createAudioEngine(stems, { onTime, onEnded, context } = {}) {
     },
     setGain,
     setMasterGain,
+    ...doubles,
+
     getAnalysers: (name) => [...tracks.values()]
       .filter((track) => !track.visualOnly && track.controlName === name)
       .map((track) => track.analyser),
