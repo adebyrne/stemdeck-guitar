@@ -1,4 +1,4 @@
-/* Doubling a lane, with effects on the copy.
+/* Doubling a lane, with a chain of effects on the copy.
  *
  * A double is a post-fader send: the lane's own gain feeds a second chain that
  * lands on a *different* semitone bus. Taking it after the fader rather than
@@ -7,13 +7,57 @@
  * makes the harmony nearly free, because the worklet is already running one
  * pitch stage per semitone. A third is a connection, not a pitch shifter.
  *
+ * The effects are a list, not a fixed set of slots: two delays, three chorus,
+ * whatever the player wants, in the order they put them.
+ *
  * Both engines have the same topology (sources -> gain -> analyser -> bus), so
- * this is written once and handed whatever engine is playing.
+ * this is written once and handed whichever one is playing.
  */
 
 import { clampPitch, effectivePitch, inputForPitch } from "./pitchBus.js";
 
-const DEFAULTS = { drive: 0, chorus: 0.35, delay: 0, delayTime: 0.28, feedback: 0.3 };
+/** The effects on offer, their controls, and where each one starts. */
+export const EFFECTS = {
+  chorus: {
+    label: "Chorus",
+    blurb: "A short delay wobbled by an LFO — the few cents of drift that thicken a part",
+    params: [
+      { key: "mix", label: "Mix", min: 0, max: 1, step: 0.02, value: 0.5 },
+      { key: "rate", label: "Rate", min: 0.05, max: 4, step: 0.05, value: 0.65 },
+      { key: "depth", label: "Depth", min: 0, max: 1, step: 0.02, value: 0.45 },
+    ],
+  },
+  delay: {
+    label: "Delay",
+    blurb: "Repeats, with their own feedback loop",
+    params: [
+      { key: "mix", label: "Mix", min: 0, max: 1, step: 0.02, value: 0.35 },
+      { key: "time", label: "Time", min: 0.02, max: 1.2, step: 0.01, value: 0.28 },
+      { key: "feedback", label: "Feed", min: 0, max: 0.85, step: 0.02, value: 0.3 },
+    ],
+  },
+  growl: {
+    label: "Growl",
+    blurb: "Soft clipping, blended against the clean signal",
+    params: [
+      { key: "mix", label: "Mix", min: 0, max: 1, step: 0.02, value: 0.5 },
+      { key: "amount", label: "Amount", min: 0, max: 1, step: 0.02, value: 0.5 },
+    ],
+  },
+  filter: {
+    label: "Filter",
+    blurb: "A resonant low-pass, for taking the top off a double",
+    params: [
+      { key: "mix", label: "Mix", min: 0, max: 1, step: 0.02, value: 1 },
+      { key: "cutoff", label: "Cutoff", min: 120, max: 12000, step: 20, value: 3000 },
+      { key: "q", label: "Res", min: 0.1, max: 14, step: 0.1, value: 1 },
+    ],
+  },
+};
+
+export function defaultParams(type) {
+  return Object.fromEntries((EFFECTS[type]?.params ?? []).map((p) => [p.key, p.value]));
+}
 
 /** Soft clipper. Amount 0 is nearly a straight wire; 1 is properly rude. */
 function driveCurve(amount) {
@@ -27,50 +71,21 @@ function driveCurve(amount) {
   return curve;
 }
 
-function buildFx(ctx) {
+let nextId = 1;
+
+/**
+ * One effect. Every unit is wet-in-parallel-with-dry behind a mix control, so
+ * the chain can be reordered or cut without any of them needing to know what
+ * the others are.
+ */
+function makeUnit(ctx, type) {
   const input = ctx.createGain();
   const output = ctx.createGain();
-
-  // Drive, wet in parallel with dry, so the control is a blend rather than a
-  // switch between clean and shredded.
-  const shaper = ctx.createWaveShaper();
-  shaper.curve = driveCurve(0.5);
-  shaper.oversample = "2x";
-  const driveWet = ctx.createGain(); driveWet.gain.value = 0;
-  const driveDry = ctx.createGain(); driveDry.gain.value = 1;
-  const afterDrive = ctx.createGain();
-  input.connect(shaper); shaper.connect(driveWet); driveWet.connect(afterDrive);
-  input.connect(driveDry); driveDry.connect(afterDrive);
-
-  // Chorus: a short delay whose time is wobbled by an LFO. This is where the
-  // slight detune lives -- the buses are whole semitones, and a chorus is how
-  // you get the few cents of drift that thickens a part rather than harmonises
-  // it.
-  const chorusDelay = ctx.createDelay(0.05);
-  chorusDelay.delayTime.value = 0.014;
-  const lfo = ctx.createOscillator();
-  lfo.frequency.value = 0.65;
-  const lfoDepth = ctx.createGain();
-  lfoDepth.gain.value = 0.0032;
-  lfo.connect(lfoDepth);
-  lfoDepth.connect(chorusDelay.delayTime);
-  try { lfo.start(); } catch { /* already started */ }
-  const chorusWet = ctx.createGain(); chorusWet.gain.value = 0;
-  const chorusDry = ctx.createGain(); chorusDry.gain.value = 1;
-  const afterChorus = ctx.createGain();
-  afterDrive.connect(chorusDelay); chorusDelay.connect(chorusWet); chorusWet.connect(afterChorus);
-  afterDrive.connect(chorusDry); chorusDry.connect(afterChorus);
-
-  // Delay with its own feedback loop; dry passes straight through.
-  const delay = ctx.createDelay(2);
-  delay.delayTime.value = DEFAULTS.delayTime;
-  const feedback = ctx.createGain();
-  feedback.gain.value = DEFAULTS.feedback;
-  const delayWet = ctx.createGain(); delayWet.gain.value = 0;
-  afterChorus.connect(delay);
-  delay.connect(feedback); feedback.connect(delay);
-  delay.connect(delayWet); delayWet.connect(output);
-  afterChorus.connect(output);
+  const wet = ctx.createGain();
+  const dry = ctx.createGain();
+  wet.connect(output);
+  dry.connect(output);
+  input.connect(dry);
 
   const ramp = (param, v) => {
     const at = ctx.currentTime;
@@ -79,35 +94,89 @@ function buildFx(ctx) {
     param.linearRampToValueAtTime(v, at + 0.04);
   };
 
-  return {
+  const extra = [];
+  let apply = () => {};
+
+  if (type === "growl") {
+    const shaper = ctx.createWaveShaper();
+    shaper.oversample = "2x";
+    shaper.curve = driveCurve(0.5);
+    input.connect(shaper);
+    shaper.connect(wet);
+    extra.push(shaper);
+    apply = (p) => {
+      if (p.amount != null) shaper.curve = driveCurve(Math.max(0.02, Math.min(1, p.amount)));
+    };
+  } else if (type === "chorus") {
+    const delay = ctx.createDelay(0.06);
+    delay.delayTime.value = 0.014;
+    const lfo = ctx.createOscillator();
+    const depth = ctx.createGain();
+    lfo.frequency.value = 0.65;
+    depth.gain.value = 0.0025;
+    lfo.connect(depth);
+    depth.connect(delay.delayTime);
+    try { lfo.start(); } catch { /* already running */ }
+    input.connect(delay);
+    delay.connect(wet);
+    extra.push(delay, lfo, depth);
+    apply = (p) => {
+      if (p.rate != null) ramp(lfo.frequency, Math.max(0.05, Math.min(6, p.rate)));
+      if (p.depth != null) depth.gain.value = 0.0006 + Math.max(0, Math.min(1, p.depth)) * 0.006;
+    };
+  } else if (type === "delay") {
+    const delay = ctx.createDelay(2);
+    const feedback = ctx.createGain();
+    delay.delayTime.value = 0.28;
+    feedback.gain.value = 0.3;
+    input.connect(delay);
+    delay.connect(feedback);
+    feedback.connect(delay);
+    delay.connect(wet);
+    extra.push(delay, feedback);
+    apply = (p) => {
+      if (p.time != null) ramp(delay.delayTime, Math.max(0.01, Math.min(1.5, p.time)));
+      if (p.feedback != null) ramp(feedback.gain, Math.max(0, Math.min(0.85, p.feedback)));
+    };
+  } else if (type === "filter") {
+    const biquad = ctx.createBiquadFilter();
+    biquad.type = "lowpass";
+    biquad.frequency.value = 3000;
+    input.connect(biquad);
+    biquad.connect(wet);
+    extra.push(biquad);
+    apply = (p) => {
+      if (p.cutoff != null) ramp(biquad.frequency, Math.max(60, Math.min(18000, p.cutoff)));
+      if (p.q != null) ramp(biquad.Q, Math.max(0.05, Math.min(20, p.q)));
+    };
+  }
+
+  const unit = {
+    id: `fx${nextId++}`,
+    type,
     input,
     output,
-    set(params) {
-      if (params.drive != null) {
-        const a = Math.max(0, Math.min(1, params.drive));
-        shaper.curve = driveCurve(Math.max(0.05, a));
-        ramp(driveWet.gain, a);
-        ramp(driveDry.gain, 1 - a);
+    params: defaultParams(type),
+    set(p) {
+      Object.assign(unit.params, p);
+      if (p.mix != null) {
+        const m = Math.max(0, Math.min(1, p.mix));
+        ramp(wet.gain, m);
+        // Delay and chorus add to the signal rather than replacing it; growl
+        // and the filter are meant to be heard instead of the clean sound.
+        ramp(dry.gain, type === "delay" || type === "chorus" ? 1 : 1 - m);
       }
-      if (params.chorus != null) {
-        const a = Math.max(0, Math.min(1, params.chorus));
-        ramp(chorusWet.gain, a);
-        ramp(chorusDry.gain, 1 - a * 0.5);   // a widener, not a swap
-        lfoDepth.gain.value = 0.0012 + a * 0.004;
-      }
-      if (params.delay != null) ramp(delayWet.gain, Math.max(0, Math.min(1, params.delay)));
-      if (params.delayTime != null) ramp(delay.delayTime, Math.max(0.01, Math.min(1.5, params.delayTime)));
-      if (params.feedback != null) ramp(feedback.gain, Math.max(0, Math.min(0.85, params.feedback)));
+      apply(p);
     },
     dispose() {
-      try { lfo.stop(); } catch { /* noop */ }
-      for (const n of [input, output, shaper, driveWet, driveDry, afterDrive,
-                       chorusDelay, lfoDepth, chorusWet, chorusDry, afterChorus,
-                       delay, feedback, delayWet]) {
+      for (const n of [input, output, wet, dry, ...extra]) {
+        try { n.stop?.(); } catch { /* not a source */ }
         try { n.disconnect(); } catch { /* noop */ }
       }
     },
   };
+  unit.set(unit.params);
+  return unit;
 }
 
 /**
@@ -121,6 +190,20 @@ export function createDoubles({ ctx, buses, lane, isPlaying, fade = 0.06, hold =
   const doubles = new Map();
   let dead = false;
 
+  /** Wire input -> unit -> unit -> ... -> analyser, in the player's order. */
+  function rewire(d) {
+    try { d.input.disconnect(); } catch { /* noop */ }
+    for (const u of d.units) {
+      try { u.output.disconnect(); } catch { /* noop */ }
+    }
+    let node = d.input;
+    for (const u of d.units) {
+      node.connect(u.input);
+      node = u.output;
+    }
+    node.connect(d.analyser);
+  }
+
   function route(d, immediate = false) {
     const target = buses[inputForPitch(effectivePitch(d.name, d.pitch, d.pitchable))];
     if (d.bus === target) return;
@@ -131,7 +214,7 @@ export function createDoubles({ ctx, buses, lane, isPlaying, fade = 0.06, hold =
       d.bus = target;
     };
     // Reconnecting a live node clicks, so the send is faded through silence --
-    // the same trick the lanes themselves use when they change key.
+    // the same trick the lanes use when they change key.
     if (immediate || !isPlaying?.()) { swap(); return; }
     const g = d.input.gain;
     const at = ctx.currentTime;
@@ -143,41 +226,41 @@ export function createDoubles({ ctx, buses, lane, isPlaying, fade = 0.06, hold =
     setTimeout(swap, (fade + hold / 2) * 1000);
   }
 
-  return {
+  const api = {
     canDouble: (name) => !!lane(name),
     hasDouble: (name) => doubles.has(name),
+    listDoubles: () => [...doubles.keys()],
     getDouble(name) {
       const d = doubles.get(name);
-      return d ? { pitch: d.pitch, level: d.level, ...d.params } : null;
+      if (!d) return null;
+      return {
+        pitch: d.pitch,
+        level: d.level,
+        effects: d.units.map((u) => ({ id: u.id, type: u.type, params: { ...u.params } })),
+      };
     },
-    getDoubleAnalyser: (name) => doubles.get(name)?.analyser ?? null,
 
-    addDouble(name, params = {}) {
+    addDouble(name, { level = 0.7, effects = ["chorus"] } = {}) {
       const l = lane(name);
-      if (!l || doubles.has(name)) return doubles.has(name);
-      const input = ctx.createGain();
-      const fx = buildFx(ctx);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
+      if (!l) return false;
+      if (doubles.has(name)) return true;
       const d = {
         name,
-        input,
-        fx,
-        analyser,
+        input: ctx.createGain(),
+        analyser: ctx.createAnalyser(),
+        units: [],
         bus: null,
         pitch: 0,
         pitchable: l.pitchable !== false,
-        level: params.level ?? 0.7,
-        params: { ...DEFAULTS },
+        level,
       };
-      input.gain.value = d.level;
-      l.gain.connect(input);
-      input.connect(fx.input);
-      fx.output.connect(analyser);
+      d.analyser.fftSize = 512;
+      d.input.gain.value = level;
+      l.gain.connect(d.input);
       doubles.set(name, d);
-      fx.set(d.params);
+      rewire(d);
       route(d, true);
-      this.setDouble(name, params);
+      for (const type of effects) api.addEffect(name, type);
       return true;
     },
 
@@ -187,8 +270,31 @@ export function createDoubles({ ctx, buses, lane, isPlaying, fade = 0.06, hold =
       try { lane(name)?.gain.disconnect(d.input); } catch { /* noop */ }
       try { d.input.disconnect(); } catch { /* noop */ }
       try { d.analyser.disconnect(); } catch { /* noop */ }
-      d.fx.dispose();
+      for (const u of d.units) u.dispose();
       doubles.delete(name);
+    },
+
+    addEffect(name, type) {
+      const d = doubles.get(name);
+      if (!d || !EFFECTS[type]) return null;
+      const unit = makeUnit(ctx, type);
+      d.units.push(unit);
+      rewire(d);
+      return unit.id;
+    },
+
+    removeEffect(name, id) {
+      const d = doubles.get(name);
+      if (!d) return;
+      const i = d.units.findIndex((u) => u.id === id);
+      if (i < 0) return;
+      const [unit] = d.units.splice(i, 1);
+      rewire(d);
+      unit.dispose();
+    },
+
+    setEffect(name, id, params) {
+      doubles.get(name)?.units.find((u) => u.id === id)?.set(params);
     },
 
     setDouble(name, params = {}) {
@@ -205,19 +311,15 @@ export function createDoubles({ ctx, buses, lane, isPlaying, fade = 0.06, hold =
         d.pitch = clampPitch(params.pitch);
         route(d);
       }
-      const next = {};
-      for (const k of ["drive", "chorus", "delay", "delayTime", "feedback"]) {
-        if (params[k] != null) next[k] = params[k];
-      }
-      if (Object.keys(next).length) {
-        Object.assign(d.params, next);
-        d.fx.set(next);
-      }
     },
+
+    getDoubleAnalyser: (name) => doubles.get(name)?.analyser ?? null,
 
     destroyDoubles() {
       dead = true;
-      for (const name of [...doubles.keys()]) this.removeDouble(name);
+      for (const name of [...doubles.keys()]) api.removeDouble(name);
     },
   };
+
+  return api;
 }

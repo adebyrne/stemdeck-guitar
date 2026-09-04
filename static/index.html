@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="/css/daw.css" />
     <link rel="stylesheet" href="/css/tab.css" />
     <link rel="stylesheet" href="/css/fretboard.css" />
-    <link rel="stylesheet" href="/css/lanefx.css" />
+    <link rel="stylesheet" href="/css/fxrack.css" />
   </head>
   <body>
 
@@ -621,6 +621,17 @@
 
           </div><!-- /.daw-content -->
 
+          <!-- ══ FX RACK — doubled lanes and their effect chains ══ -->
+          <section class="fxrack" id="fx-rack" aria-label="Effects rack" hidden>
+            <div class="fxrack-head">
+              <span class="fxrack-title">FX</span>
+              <div class="fxrack-tabs" id="fxrack-tabs" role="tablist"></div>
+              <button class="fxrack-close" id="fxrack-close" type="button"
+                      title="Remove every doubled lane">Clear all</button>
+            </div>
+            <div class="fxrack-body" id="fxrack-body"></div>
+          </section>
+
           <!-- ══ BASS VIEW — the neck and the tab, side by side ══ -->
           <section class="bassview" id="bass-view" aria-label="Bass view" hidden>
             <div class="bassview-grip" id="bassview-grip" role="separator" aria-orientation="horizontal"
@@ -1063,7 +1074,7 @@
     <script type="module" src="/js/main.js"></script>
     <script type="module" src="/js/tab.js"></script>
     <script type="module" src="/js/fretboard.js"></script>
-    <script type="module" src="/js/lanefx.js"></script>
+    <script type="module" src="/js/fxrack.js"></script>
     <script type="module" src="/js/ui-chrome.js"></script>
   </body>
 </html>

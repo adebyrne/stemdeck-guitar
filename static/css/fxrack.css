@@ -1,0 +1,242 @@
+/* ═══════════════════════════════════
+   FX RACK
+   Doubled lanes and their effect chains, in one panel that is always in view.
+   ═══════════════════════════════════ */
+
+.fxrack {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 40vh;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+.fxrack[hidden] { display: none; }
+
+.fxrack-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.fxrack-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.fxrack-tabs { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
+.fxrack-tab {
+  height: 22px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-2);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fxrack-tab:hover { background: var(--panel-3); color: var(--fg); }
+.fxrack-tab.on {
+  color: var(--gold-bright);
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+}
+.fxrack-close {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+.fxrack-close:hover { color: var(--fg); border-color: var(--border-strong); }
+
+.fxrack-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 14px;
+  padding: 10px 12px 12px;
+  overflow: auto;
+}
+
+/* Left: what the double is. */
+.fxrack-voice {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-right: 14px;
+  border-right: 1px solid var(--border);
+}
+.fxrack-legend {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fxrack-harmony { display: flex; gap: 3px; flex-wrap: wrap; max-width: 250px; }
+.fxrack-interval {
+  height: 21px;
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--fg-2);
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fxrack-interval:hover:not(:disabled) { color: var(--fg); background: var(--panel); }
+.fxrack-interval:disabled { opacity: 0.3; cursor: default; }
+.fxrack-interval.on {
+  color: var(--gold-bright);
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+}
+.fxrack-drop {
+  margin-top: auto;
+  height: 21px;
+  font-size: 10px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.fxrack-drop:hover { color: var(--danger); border-color: var(--danger); }
+
+/* Right: the chain, in order. */
+.fxrack-chain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.fxrack-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px 9px;
+  min-width: 132px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--accent);
+  border-radius: var(--radius-xs);
+}
+.fxrack-card-head { display: flex; align-items: center; gap: 8px; }
+.fxrack-card-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+}
+.fxrack-card-remove {
+  margin-left: auto;
+  width: 16px;
+  height: 16px;
+  line-height: 1;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.fxrack-card-remove:hover { color: var(--danger); background: var(--panel-3); }
+
+.fxrack-slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fxrack-slider span { min-width: 34px; }
+.fxrack-slider input[type="range"] {
+  flex: 1;
+  min-width: 62px;
+  height: 3px;
+  appearance: none;
+  background: var(--border-strong);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.fxrack-slider input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+}
+
+.fxrack-add {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px 9px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-xs);
+}
+.fxrack-add-label {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fxrack-add-btn {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 10px;
+  color: var(--fg-2);
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
+}
+.fxrack-add-btn:hover { color: var(--gold-bright); border-color: var(--gold-line); }
+
+/* The switch on the lane itself. */
+.fx-chip {
+  align-self: flex-start;
+  margin-top: 3px;
+  margin-left: 4px;
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity var(--t-fast), background var(--t-fast), color var(--t-fast);
+}
+.fx-chip:hover:not(:disabled) { opacity: 0.85; }
+.fx-chip:disabled { opacity: 0.2; cursor: default; }
+.fx-chip.on {
+  opacity: 1;
+  color: #0b0f12;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.fx-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
