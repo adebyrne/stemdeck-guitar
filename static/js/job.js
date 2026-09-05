@@ -600,6 +600,11 @@ function registerUploadRow(jobId, file) {
   });
 }
 
+// Spotify links are accepted but never downloaded from: the server reads the
+// track's metadata and finds the same recording on a source we can decode.
+// Matching that here only changes what the overlay says while it happens.
+const LOOKS_LIKE_SPOTIFY = /^\s*(?:https?:\/\/)?(?:open|play)\.spotify\.com\/|^\s*spotify:/i;
+
 function sanitizeFilename(name) {
   // Strip extension, collapse whitespace, cap at 120 chars — mirrors the
   // backend _sanitize_title() so title and sourceUrl match on both sides.
@@ -757,8 +762,11 @@ export function wireJobForm() {
     }
 
     const sanitized = file ? sanitizeFilename(file.name) : null;
-    const sourceUrl = file ? `local:${sanitized}` : urlInput.value;
-    const displayTitle = sanitized ?? (urlInput.value || t("job.processingTrackTitle"));
+    // Both are let, not const: a Spotify link is resolved server-side to the
+    // recording it names, and the answer comes back with the job id.
+    let sourceUrl = file ? `local:${sanitized}` : urlInput.value;
+    let displayTitle = sanitized ?? (urlInput.value || t("job.processingTrackTitle"));
+    const spotifyLink = !file && LOOKS_LIKE_SPOTIFY.test(urlInput.value || "");
 
     const postUrlText = document.getElementById("post-url-text");
     if (postUrlText) postUrlText.textContent = displayTitle;
@@ -768,7 +776,9 @@ export function wireJobForm() {
     // Skipped entirely for a background import -- the overlay covers the
     // studio, which is exactly what must not happen here.
     if (!background) {
-      setWaveformLoading(true, file ? "Uploading…" : "");
+      // Resolving a Spotify link means a metadata lookup and a search before
+      // the job even exists, which is a few seconds of apparent nothing.
+      setWaveformLoading(true, file ? "Uploading…" : spotifyLink ? "Finding this song…" : "");
       if (file) {
         lastStatus = "queued";
       }
@@ -799,6 +809,13 @@ export function wireJobForm() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || res.statusText);
       jobId = data.job_id;
+      if (data.match?.url) {
+        // The library keys tracks by source URL, so it has to be the thing we
+        // actually downloaded rather than the link that named it.
+        sourceUrl = data.match.url;
+        displayTitle = data.match.title || displayTitle;
+        if (postUrlText) postUrlText.textContent = displayTitle;
+      }
     } catch (err) {
       if (file) jobBox.classList.add("hidden");
       showError(t("job.startFailed", { message: err.message }));

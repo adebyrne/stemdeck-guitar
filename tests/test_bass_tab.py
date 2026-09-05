@@ -38,8 +38,8 @@ def test_a_note_below_the_low_e_is_still_playable_somewhere():
 def test_short_notes_and_tracker_gaps_are_cleaned_up():
     raw = [
         {"midi": 33, "t": 0.0, "end": 0.20},
-        {"midi": 33, "t": 0.22, "end": 0.40},   # same pitch, tiny gap -> one note
-        {"midi": 45, "t": 0.41, "end": 0.42},   # far too short to be a note
+        {"midi": 33, "t": 0.22, "end": 0.40},  # same pitch, tiny gap -> one note
+        {"midi": 45, "t": 0.41, "end": 0.42},  # far too short to be a note
     ]
     out = bass_tab._clean(raw)
     assert len(out) == 1
@@ -49,7 +49,7 @@ def test_short_notes_and_tracker_gaps_are_cleaned_up():
 def test_an_isolated_octave_jump_is_treated_as_a_tracker_error():
     raw = [
         {"midi": 33, "t": 0.0, "end": 0.3},
-        {"midi": 45, "t": 0.3, "end": 0.4},     # an octave up and straight back
+        {"midi": 45, "t": 0.3, "end": 0.4},  # an octave up and straight back
         {"midi": 33, "t": 0.4, "end": 0.7},
     ]
     out = bass_tab._clean(raw)

@@ -86,6 +86,37 @@ carry to the double for free.
 - `static/js/laneDouble.js` is shared by both audio engines, which have the
   same topology; `static/js/fxrack.js` is the UI.
 
+### Paste a Spotify link
+
+Spotify audio is decoded inside a DRM pipeline: there is no PCM to read, so
+there is nothing to separate, no waveform to draw and no pitch to track. Their
+Developer Terms also prohibit derivative works of Spotify content (§IV.2.1) and
+limit what may be stored to metadata and cover art (§IV.3.1/3.2). So a Spotify
+link is used for the one thing a link is actually good for: saying *which
+song*.
+
+- Paste `open.spotify.com/track/...` (or a `spotify:track:` URI) into the same
+  box that takes a YouTube link. StemDeck reads the track's metadata, hands the
+  artist and title to the search it already runs, picks the result most likely
+  to be the same recording, and imports that. About a second and a half before
+  the job is queued.
+- The answer comes back with the job id, so the library shows the recording it
+  actually queued rather than the link you pasted.
+- Matching is scored, not first-hit: duration within a second or two of the
+  master, the artist's name on the channel, YouTube's auto-generated
+  `<Artist> - Topic` uploads preferred, live/cover/karaoke/lyric versions
+  pushed down unless the Spotify title says live too. Below a floor it refuses
+  and tells you to search instead, because importing the wrong song costs five
+  minutes of separation.
+- Settings → Spotify link matching takes a free client ID and secret
+  (developer.spotify.com/dashboard). With them the Web API supplies the artist
+  and the exact length, which is what tells two versions of one song apart;
+  without them the public oEmbed endpoint gives a title only, and the UI says
+  so. Client credentials — no Spotify account is involved and no user data is
+  read.
+- `app/pipeline/spotify.py`, with `tests/test_spotify_link.py` covering the
+  link shapes and the ranking.
+
 ---
 
 ## Next

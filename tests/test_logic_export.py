@@ -17,7 +17,6 @@ import pytest
 
 from app.pipeline.logic_export import TPQ, build_logic_zip, build_midi
 
-
 # ── a minimal SMF reader, so the test does not depend on the writer ──────────
 
 
@@ -76,7 +75,9 @@ def _tracks(data: bytes) -> list[list[tuple[int, bytes]]]:
     return out
 
 
-def _seconds(events: list[tuple[int, bytes]], tempos: list[tuple[int, int]]) -> list[tuple[float, bytes]]:
+def _seconds(
+    events: list[tuple[int, bytes]], tempos: list[tuple[int, int]]
+) -> list[tuple[float, bytes]]:
     """Convert ticks to seconds through the tempo map, the way a DAW would."""
     out = []
     for tick, msg in events:
@@ -95,9 +96,7 @@ def _seconds(events: list[tuple[int, bytes]], tempos: list[tuple[int, int]]) -> 
 
 def _tempo_map(conductor: list[tuple[int, bytes]]) -> list[tuple[int, int]]:
     return [
-        (tick, int.from_bytes(msg[2:5], "big"))
-        for tick, msg in conductor
-        if msg[:2] == b"\xff\x51"
+        (tick, int.from_bytes(msg[2:5], "big")) for tick, msg in conductor if msg[:2] == b"\xff\x51"
     ]
 
 
@@ -136,12 +135,7 @@ def _build() -> bytes:
 def test_every_stem_gets_its_own_named_track():
     tracks = _tracks(_build())
     assert len(tracks) == len(STEMS) + 1  # conductor first
-    names = [
-        msg[2:].decode()
-        for track in tracks
-        for tick, msg in track
-        if msg[:2] == b"\xff\x03"
-    ]
+    names = [msg[2:].decode() for track in tracks for tick, msg in track if msg[:2] == b"\xff\x03"]
     assert names == ["Test Song", "Vocals", "Drums", "Bass", "Guitar", "Piano", "Other"]
 
 
@@ -161,12 +155,13 @@ def test_notes_play_at_the_same_second_as_the_audio_they_were_heard_in():
     tracks = _tracks(_build())
     tempos = _tempo_map(tracks[0])
     bass = next(
-        track for track in tracks[1:]
+        track
+        for track in tracks[1:]
         if any(msg[:2] == b"\xff\x03" and msg[2:] == b"Bass" for _, msg in track)
     )
     ons = [t for t, msg in _seconds(bass, tempos) if msg[0] & 0xF0 == 0x90 and msg[2] > 0]
     assert len(ons) == len(TAB["notes"])
-    for played, note in zip(ons, TAB["notes"]):
+    for played, note in zip(ons, TAB["notes"], strict=True):
         # A millisecond is a tick and a half here; anything larger is drift.
         assert played == pytest.approx(note["t"], abs=0.005), f"{played} vs {note['t']}"
 
@@ -189,7 +184,9 @@ def test_the_meter_is_in_force_from_the_first_tick():
 def test_sections_become_markers_at_their_own_time():
     conductor = _tracks(_build())[0]
     tempos = _tempo_map(conductor)
-    marks = [(t, msg[2:].decode()) for t, msg in _seconds(conductor, tempos) if msg[:2] == b"\xff\x06"]
+    marks = [
+        (t, msg[2:].decode()) for t, msg in _seconds(conductor, tempos) if msg[:2] == b"\xff\x06"
+    ]
     assert len(marks) == 1
     assert marks[0][1] == "Chorus"
     assert marks[0][0] == pytest.approx(BEATS[16], abs=0.01)

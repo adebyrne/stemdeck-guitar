@@ -40,6 +40,8 @@ from app.pipeline.collect import merge_stem_peaks, presence_for_split
 from app.pipeline.download import InvalidYouTubeURL, validate_youtube_url
 from app.pipeline.errors import classify_failure
 from app.pipeline.runner import _pipeline_lock
+from app.pipeline.spotify import NoSourceFound, SpotifyLookupFailed, is_spotify_url
+from app.pipeline.spotify import resolve as resolve_spotify
 from app.pipeline.vocal_split import split_vocals
 
 router = APIRouter(tags=["jobs"])
@@ -155,7 +157,7 @@ class JobRequest(BaseModel):
 
 
 @router.post("")
-async def create_job(request: Request) -> dict[str, str]:
+async def create_job(request: Request) -> dict:
     """Submit a YouTube URL (JSON body) or upload an audio file (multipart/form-data)
     to start a stem-separation job. Returns the new job ID."""
     if is_relocating():
@@ -171,7 +173,7 @@ async def create_job(request: Request) -> dict[str, str]:
     return await _create_youtube_job(request)
 
 
-async def _create_youtube_job(request: Request) -> dict[str, str]:
+async def _create_youtube_job(request: Request) -> dict:
     try:
         body = await request.json()
     except Exception as e:
@@ -181,10 +183,25 @@ async def _create_youtube_job(request: Request) -> dict[str, str]:
     except Exception as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
-    try:
-        url = validate_youtube_url(payload.url)
-    except InvalidYouTubeURL as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
+    # A Spotify link names a song; it does not carry one. Resolving it means
+    # reading the track's metadata and finding the same recording on a source
+    # we can actually decode -- see app/pipeline/spotify.py for why there is no
+    # route from Spotify's own audio to a stem.
+    matched: dict | None = None
+    if is_spotify_url(payload.url):
+        try:
+            # Two blocking network calls (Spotify, then yt-dlp search), so off
+            # the event loop the same way the search endpoint does it.
+            resolved = await asyncio.to_thread(resolve_spotify, payload.url)
+        except (SpotifyLookupFailed, NoSourceFound) as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        url = resolved["url"]
+        matched = {"spotify": resolved["spotify"], "match": resolved["match"]}
+    else:
+        try:
+            url = validate_youtube_url(payload.url)
+        except InvalidYouTubeURL as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     selected = [s for s in payload.stems if s in STEM_NAMES] if payload.stems else list(STEM_NAMES)
     if not selected:
@@ -195,6 +212,10 @@ async def _create_youtube_job(request: Request) -> dict[str, str]:
         raise HTTPException(status_code=503, detail=_URL_QUEUE_FULL_DETAIL)
     jobqueue.enqueue(job.id)
     registry_persist(JOBS_DIR)
+    if matched:
+        # The client says which recording was queued rather than letting the
+        # user find out when it finishes.
+        return {"job_id": job.id, **matched}
     return {"job_id": job.id}
 
 

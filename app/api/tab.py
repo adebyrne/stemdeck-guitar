@@ -53,7 +53,9 @@ async def _tab_for(job_id: str, refresh: bool) -> dict:
     try:
         return await asyncio.to_thread(bass_tab, job_dir, job_id, refresh=refresh)
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="this track has no separated bass stem") from None
+        raise HTTPException(
+            status_code=404, detail="this track has no separated bass stem"
+        ) from None
     except Exception:
         logger.exception("bass tab failed for job %s", job_id)
         raise HTTPException(status_code=500, detail="could not transcribe the bass stem") from None
@@ -62,7 +64,9 @@ async def _tab_for(job_id: str, refresh: bool) -> dict:
 @router.get("/{job_id}/bass-tab.json")
 async def get_bass_tab_json(
     job_id: str,
-    refresh: bool = Query(default=False, description="Re-run the transcription, ignoring the cache"),
+    refresh: bool = Query(
+        default=False, description="Re-run the transcription, ignoring the cache"
+    ),
 ):
     """Transcribed bass line: notes with times, string/fret, and the bar lines."""
     data = await _tab_for(job_id, refresh)

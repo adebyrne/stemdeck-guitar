@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import threading
 from pathlib import Path
 
@@ -109,9 +108,7 @@ def _pitch_track(path: Path):
     # Onsets catch what a pitch track structurally cannot: a note played twice
     # is one continuous pitch, so without these every repeated root becomes a
     # single held note and the tab loses the rhythm that makes it a bass line.
-    onsets = librosa.onset.onset_detect(
-        y=y, sr=sr, hop_length=HOP, units="time", backtrack=True
-    )
+    onsets = librosa.onset.onset_detect(y=y, sr=sr, hop_length=HOP, units="time", backtrack=True)
     return midi, times, voiced_mask, float(len(y) / sr), [float(t) for t in onsets]
 
 
@@ -198,7 +195,11 @@ def _clean(notes: list[dict]) -> list[dict]:
 
     merged: list[dict] = []
     for n in kept:
-        if merged and merged[-1]["midi"] == n["midi"] and (n["t"] - merged[-1]["end"]) < MERGE_GAP_SEC:
+        if (
+            merged
+            and merged[-1]["midi"] == n["midi"]
+            and (n["t"] - merged[-1]["end"]) < MERGE_GAP_SEC
+        ):
             merged[-1]["end"] = n["end"]
         else:
             merged.append(dict(n))
@@ -266,7 +267,7 @@ def _fingering(notes: list[dict]) -> None:
                 states.append((base, si, fret, -1, fret))
                 continue
             best = None
-            for bi, (pcost, psi, pfret, _, phand) in enumerate(prev_states):
+            for bi, (pcost, psi, _pfret, _, phand) in enumerate(prev_states):
                 move = 1.4 * abs(fret - phand) if fret else 0.0
                 move += 0.7 * abs(si - psi)
                 total = pcost + base + move

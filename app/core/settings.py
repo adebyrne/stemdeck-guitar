@@ -518,3 +518,44 @@ def set_separation_quality(value: str) -> str:
         _ensure()["separation_quality"] = choice
         _save()
         return choice
+
+
+# ── spotify credentials ──
+# Optional. A Spotify link is only ever used to say *which song* — the audio
+# comes from a source StemDeck already supports (see app/pipeline/spotify.py).
+# With a client ID and secret the Web API returns the artist and the exact
+# duration, which is what makes picking the right recording reliable; without
+# them the public oEmbed endpoint returns a title and nothing else.
+#
+# Client credentials, not a user login: this reads public catalogue metadata and
+# never asks for a Spotify account. Create a free app at
+# https://developer.spotify.com/dashboard to get a pair.
+def get_spotify_credentials() -> tuple[str | None, str | None]:
+    with _LOCK:
+        s = _ensure()
+        cid = s.get("spotify_client_id") or os.environ.get("SPOTIFY_CLIENT_ID")
+        sec = s.get("spotify_client_secret") or os.environ.get("SPOTIFY_CLIENT_SECRET")
+    cid = cid.strip() if isinstance(cid, str) else None
+    sec = sec.strip() if isinstance(sec, str) else None
+    return (cid or None, sec or None)
+
+
+def set_spotify_credentials(client_id: str | None, secret: str | None) -> bool:
+    """Store or clear the pair. Returns whether credentials are now set.
+
+    Both or neither: half a pair cannot authenticate, and leaving one behind
+    would make the failure look like a Spotify outage rather than a setting.
+    """
+    cid = (client_id or "").strip()
+    sec = (secret or "").strip()
+    with _LOCK:
+        s = _ensure()
+        if not cid or not sec:
+            s.pop("spotify_client_id", None)
+            s.pop("spotify_client_secret", None)
+            _save()
+            return False
+        s["spotify_client_id"] = cid
+        s["spotify_client_secret"] = sec
+        _save()
+        return True

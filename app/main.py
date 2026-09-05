@@ -57,6 +57,7 @@ from app.core.settings import (
     get_playlist_max_items,
     get_port,
     get_separation_quality,
+    get_spotify_credentials,
     get_video_max_height,
     set_allow_network,
     set_auto_delete_days,
@@ -70,6 +71,7 @@ from app.core.settings import (
     set_playlist_max_items,
     set_port,
     set_separation_quality,
+    set_spotify_credentials,
     set_video_max_height,
 )
 from app.core.stems_location import (
@@ -353,6 +355,10 @@ def _settings_payload() -> dict[str, object]:
         # Absent unless the user set one. Only the path is exposed, never the
         # file's contents -- those are the user's YouTube session.
         "cookies_file": get_cookies_file(),
+        # Whether a Spotify client ID/secret pair is stored, and the ID. The
+        # secret never leaves the server: the UI only needs to know the state.
+        "spotify_configured": all(get_spotify_credentials()),
+        "spotify_client_id": get_spotify_credentials()[0] or "",
         "port": get_port(),
         # The user's choice ("auto" | "cuda" | "mps" | "cpu") drives the UI
         # select; the resolved value shows what jobs will actually run on;
@@ -416,6 +422,14 @@ async def update_settings(request: Request) -> dict[str, object]:
             raise HTTPException(status_code=422, detail=str(e)) from None
         except (TypeError, OSError):
             raise HTTPException(status_code=422, detail="invalid cookies file") from None
+    if "spotify_client_id" in body or "spotify_client_secret" in body:
+        try:
+            set_spotify_credentials(
+                str(body.get("spotify_client_id") or ""),
+                str(body.get("spotify_client_secret") or ""),
+            )
+        except (TypeError, OSError):
+            raise HTTPException(status_code=422, detail="invalid Spotify credentials") from None
     if "demucs_device" in body:
         try:
             set_demucs_device(str(body["demucs_device"]))

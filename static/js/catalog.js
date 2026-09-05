@@ -3029,6 +3029,9 @@ async function wireGeneralSettings(overlay) {
   const qualitySel = overlay.querySelector(".set-separation-quality");
   const cookiesInput = overlay.querySelector(".set-cookies-file");
   const cookiesMsg = overlay.querySelector(".cookies-file-msg");
+  const spotifyIdInput = overlay.querySelector(".set-spotify-id");
+  const spotifySecretInput = overlay.querySelector(".set-spotify-secret");
+  const spotifyMsg = overlay.querySelector(".spotify-msg");
   const autoDeleteInput = overlay.querySelector(".auto-delete-input");
   const autoDeleteDaysRow = overlay.querySelector(".auto-delete-days-row");
   const autoDeleteDays = overlay.querySelector(".set-auto-delete-days");
@@ -3065,6 +3068,12 @@ async function wireGeneralSettings(overlay) {
     // Unset is the normal case, so read the key rather than truthiness --
     // clearing the field must survive the round trip and not be repopulated.
     if (cookiesInput && "cookies_file" in d) cookiesInput.value = d.cookies_file || "";
+    // The secret is never sent back -- only whether a pair is stored. The
+    // fields stay as the user left them; the line underneath says the state.
+    if (spotifyMsg && "spotify_configured" in d) {
+      spotifyMsg.textContent = i18nT(d.spotify_configured ? "settings.spotify.on" : "settings.spotify.off");
+    }
+    if (spotifyIdInput && d.spotify_client_id) spotifyIdInput.value = d.spotify_client_id;
     // Read the key, not truthiness: false is the normal value here and the
     // whole point of the setting, so `d.auto_delete_jobs &&` would leave the
     // switch showing whatever it showed last.
@@ -3177,6 +3186,29 @@ async function wireGeneralSettings(overlay) {
       }
     } catch { /* offline: leave the field as typed */ }
   });
+  // Both fields or neither: half a pair cannot authenticate, and storing one
+  // would make the next failure look like a Spotify outage rather than a
+  // setting. Clearing both is how you disconnect.
+  const saveSpotify = async () => {
+    const id = spotifyIdInput?.value.trim() || "";
+    const secret = spotifySecretInput?.value.trim() || "";
+    if (id && !secret) {
+      if (spotifyMsg) spotifyMsg.textContent = i18nT("settings.spotify.needSecret");
+      return;
+    }
+    try {
+      const r = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spotify_client_id: id, spotify_client_secret: secret }),
+      });
+      if (r.ok) apply(await r.json());
+      else if (spotifyMsg) spotifyMsg.textContent = i18nT("settings.spotify.saveFailed");
+    } catch { /* offline: leave the fields as typed */ }
+  };
+  spotifyIdInput?.addEventListener("change", saveSpotify);
+  spotifySecretInput?.addEventListener("change", saveSpotify);
+
   heightSel?.addEventListener("change", () => {
     post({ video_max_height: parseInt(heightSel.value, 10) });
   });
@@ -3572,6 +3604,15 @@ function openLibraryEditor() {
             </div>
             <input type="text" class="settings-text-input set-cookies-file" spellcheck="false" autocomplete="off" placeholder="Path to cookies.txt" data-i18n-placeholder="settings.cookies.placeholder" aria-label="YouTube cookies" data-i18n-aria-label="settings.cookies.title" />
             <div class="cookies-file-msg" role="status" aria-live="polite"></div>
+          </div>
+          <div class="settings-row settings-row-stack">
+            <div class="settings-row-text">
+              <div class="settings-row-title" data-i18n="settings.spotify.title">Spotify link matching</div>
+              <div class="settings-row-desc" data-i18n="settings.spotify.desc">Optional. A Spotify link is only used to say which song — the audio comes from a source StemDeck can decode. With a free client ID and secret from developer.spotify.com/dashboard, StemDeck also gets the artist and the exact length, which is what picks the album version over a live take. Without them it matches on the title alone.</div>
+            </div>
+            <input type="text" class="settings-text-input set-spotify-id" spellcheck="false" autocomplete="off" placeholder="Client ID" data-i18n-placeholder="settings.spotify.id" aria-label="Spotify client ID" data-i18n-aria-label="settings.spotify.id" />
+            <input type="password" class="settings-text-input set-spotify-secret" spellcheck="false" autocomplete="off" placeholder="Client secret" data-i18n-placeholder="settings.spotify.secret" aria-label="Spotify client secret" data-i18n-aria-label="settings.spotify.secret" />
+            <div class="spotify-msg" role="status" aria-live="polite"></div>
           </div>
           <div class="settings-row settings-row-stack">
             <div class="settings-row-text">

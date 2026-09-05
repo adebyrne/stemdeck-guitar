@@ -19,7 +19,6 @@ carry on three platforms.
 
 from __future__ import annotations
 
-import json
 import logging
 import zipfile
 from pathlib import Path
@@ -32,13 +31,13 @@ TPQ = 480  # ticks per quarter note
 # instantiates the track. Drums are the exception -- channel 10 is the GM drum
 # map, so the program byte there is irrelevant.
 GM_PROGRAM = {
-    "bass": 33,           # Electric Bass (finger)
-    "guitar": 27,         # Electric Guitar (clean)
-    "piano": 0,           # Acoustic Grand Piano
-    "vocals": 52,         # Choir Aahs
+    "bass": 33,  # Electric Bass (finger)
+    "guitar": 27,  # Electric Guitar (clean)
+    "piano": 0,  # Acoustic Grand Piano
+    "vocals": 52,  # Choir Aahs
     "lead_vocals": 52,
     "backing_vocals": 52,
-    "other": 48,          # String Ensemble 1
+    "other": 48,  # String Ensemble 1
     "drums": 0,
 }
 DRUM_CHANNEL = 9  # 0-based; "channel 10" in every manual
@@ -90,7 +89,9 @@ def _track(events: list[tuple[int, int, bytes]]) -> bytes:
 # ── tempo / timing ───────────────────────────────────────────────────────────
 
 
-def _tempo_events(beats: list[float], fallback_bpm: float, lead: float = 0.0) -> list[tuple[int, int, bytes]]:
+def _tempo_events(
+    beats: list[float], fallback_bpm: float, lead: float = 0.0
+) -> list[tuple[int, int, bytes]]:
     """One tempo event per beat, so MIDI bars track the audio beat for beat.
 
     A single average BPM would be right at the downbeat and a bar out by the end
@@ -104,10 +105,9 @@ def _tempo_events(beats: list[float], fallback_bpm: float, lead: float = 0.0) ->
 
     prev_usec = None
     for i in range(len(beats)):
-        if i + 1 < len(beats):
-            interval = beats[i + 1] - beats[i]
-        else:
-            interval = beats[i] - beats[i - 1]
+        # The last beat has no successor, so it inherits the interval that
+        # led into it -- the tempo at the end of a track, not a division by zero.
+        interval = beats[i + 1] - beats[i] if i + 1 < len(beats) else beats[i] - beats[i - 1]
         if interval <= 0.02:
             continue
         usec = int(round(interval * 1_000_000))
@@ -238,7 +238,9 @@ def build_midi(
             events.append((off, 2, bytes([0x80 | ch, pitch, 64])))
         tracks.append(_track(events))
 
-    header = _chunk(b"MThd", (1).to_bytes(2, "big") + len(tracks).to_bytes(2, "big") + TPQ.to_bytes(2, "big"))
+    header = _chunk(
+        b"MThd", (1).to_bytes(2, "big") + len(tracks).to_bytes(2, "big") + TPQ.to_bytes(2, "big")
+    )
     return header + b"".join(tracks)
 
 

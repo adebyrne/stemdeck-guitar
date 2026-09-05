@@ -57,7 +57,8 @@ let rafId = 0;
 // not to search. Deliberately loose. A false positive here costs one search
 // that would have failed anyway, a false negative sends a URL to YouTube as a
 // search term.
-const LOOKS_LIKE_URL = /^\s*(https?:\/\/|www\.)|\b(youtube\.com|youtu\.be|soundcloud\.com)\b/i;
+const LOOKS_LIKE_URL =
+  /^\s*(https?:\/\/|www\.|spotify:)|\b(youtube\.com|youtu\.be|soundcloud\.com|spotify\.com)\b/i;
 
 const TABS = [
   { source: "youtube", kind: "track", labelKey: "search.tab.ytSongs" },
