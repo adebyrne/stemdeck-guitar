@@ -117,6 +117,35 @@ song*.
 - `app/pipeline/spotify.py`, with `tests/test_spotify_link.py` covering the
   link shapes and the ranking.
 
+### Follow what Spotify is playing
+
+[Spotify Soloist](https://developer.spotify.com/documentation/soloist) is
+Spotify's own headless Connect receiver. Started with `--ws` it publishes
+playback events on a local WebSocket: what is playing, whether it is playing,
+and where the playhead is. Metadata, not audio — Soloist plays to your speakers
+exactly as it always did, and StemDeck plays its own stems, which came from a
+source it was allowed to download.
+
+- Point Settings → Follow Spotify Soloist at its address (`127.0.0.1:9090`, or
+  a Pi on the network). Start a song anywhere — phone, desktop, another room —
+  and if that recording is already separated here, a chip offers it.
+- **Open** puts it in the studio with the playhead at the same place Spotify
+  is, and paused: two copies of one song playing at once helps nobody. Pause
+  Spotify, hit play, and the tab is exactly where your ears were.
+- **Follow** does that automatically as tracks change.
+- When the song is *not* in the library the chip offers **Separate** instead,
+  which sends the `spotify:track:` URI down the paste-a-link path above.
+- Matching is strict: Soloist reports the track's exact length, two copies of
+  one recording agree on it to within a second, and below the floor the chip
+  says nothing rather than yanking the studio to a song you are not listening
+  to. The artist comes from the Web API when credentials are configured.
+- The playhead is interpolated in the browser from the anchor Soloist gives
+  (position, the clock reading it was true at, the rate), so this is a request
+  every few seconds rather than a firehose.
+- `app/pipeline/soloist.py` + `app/api/soloist.py` + `static/js/soloist.js`,
+  with `tests/test_soloist.py` running a stand-in Soloist over a real
+  WebSocket.
+
 ---
 
 ## Next

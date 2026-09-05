@@ -71,6 +71,10 @@ dependencies = [
     # Pure-Python QR code generator used by the /api/qr endpoint (server
     # access QR codes in the desktop settings panel).
     "segno>=1.6",
+    # WebSocket client for the Spotify Soloist bridge (app/pipeline/soloist.py).
+    # uvicorn[standard] already pulls this in, but the import is direct now and
+    # a transitive dependency is not a contract.
+    "websockets>=12",
     # On-demand lead/backing vocal split (#275). Ships with UVR-MDX-NET
     # Karaoke 2 (ONNX) as the default model -- see docs/models.md for why the
     # torch-native alternative (a community roformer checkpoint) was rejected

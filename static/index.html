@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/css/tab.css" />
     <link rel="stylesheet" href="/css/fretboard.css" />
     <link rel="stylesheet" href="/css/fxrack.css" />
+    <link rel="stylesheet" href="/css/soloist.css" />
   </head>
   <body>
 
@@ -1071,10 +1072,24 @@
       </div>
     </div>
 
+    <!-- Reads what Spotify Soloist is playing (metadata only) and offers the
+         matching separated track from this library. Hidden unless configured
+         in Settings and something is playing. -->
+    <div class="soloist-chip" id="soloist-chip" hidden>
+      <span class="soloist-dot" aria-hidden="true"></span>
+      <span class="soloist-text">
+        <span class="soloist-label" id="soloist-label"></span>
+        <span class="soloist-title" id="soloist-title"></span>
+      </span>
+      <button class="soloist-open" id="soloist-open" type="button">Open</button>
+      <button class="soloist-follow" id="soloist-follow" type="button" aria-pressed="false" title="Open each track automatically as it starts">Follow</button>
+    </div>
+
     <script type="module" src="/js/main.js"></script>
     <script type="module" src="/js/tab.js"></script>
     <script type="module" src="/js/fretboard.js"></script>
     <script type="module" src="/js/fxrack.js"></script>
+    <script type="module" src="/js/soloist.js"></script>
     <script type="module" src="/js/ui-chrome.js"></script>
   </body>
 </html>

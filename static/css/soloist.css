@@ -1,0 +1,72 @@
+/* The "now on Spotify" chip. Bottom-left, out of the way of the mixer and the
+   FX rack, and hidden entirely unless something is playing. */
+
+.soloist-chip {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, calc(100vw - 28px));
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2, #16191c);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.38);
+  font-size: 12px;
+}
+
+.soloist-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--muted-2, #5d666e);
+}
+/* Only a playing track gets the live colour; paused stays grey so the chip is
+   readable at a glance rather than needing the label. */
+.soloist-chip.playing .soloist-dot {
+  background: #1db954;
+  box-shadow: 0 0 0 3px rgba(29, 185, 84, 0.16);
+}
+
+.soloist-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.soloist-label {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted, #78828a);
+}
+.soloist-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg, #e8ecef);
+}
+
+.soloist-chip button {
+  flex: 0 0 auto;
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-2, #b9c1c8);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.soloist-chip button:hover:not(:disabled) { background: var(--panel-3, #22262a); }
+.soloist-chip button:disabled { opacity: 0.4; cursor: default; }
+/* Reverse fill when following, matching the TAB and FX chips on the lanes. */
+.soloist-follow.on {
+  background: var(--fg-2, #b9c1c8);
+  border-color: var(--fg-2, #b9c1c8);
+  color: var(--panel, #101315);
+}

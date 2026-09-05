@@ -590,7 +590,7 @@ function reimportUnavailableTrack(trackId, track) {
   showError(i18nT("track.audioUnavailableError"));
 }
 
-async function loadTrackIntoStudio(trackId) {
+export async function loadTrackIntoStudio(trackId) {
   let track = tracks[trackId];
   if (!track) return;
   if (track.status === "unavailable") {
@@ -3032,6 +3032,8 @@ async function wireGeneralSettings(overlay) {
   const spotifyIdInput = overlay.querySelector(".set-spotify-id");
   const spotifySecretInput = overlay.querySelector(".set-spotify-secret");
   const spotifyMsg = overlay.querySelector(".spotify-msg");
+  const soloistInput = overlay.querySelector(".set-soloist-ws");
+  const soloistMsg = overlay.querySelector(".soloist-msg");
   const autoDeleteInput = overlay.querySelector(".auto-delete-input");
   const autoDeleteDaysRow = overlay.querySelector(".auto-delete-days-row");
   const autoDeleteDays = overlay.querySelector(".set-auto-delete-days");
@@ -3074,6 +3076,10 @@ async function wireGeneralSettings(overlay) {
       spotifyMsg.textContent = i18nT(d.spotify_configured ? "settings.spotify.on" : "settings.spotify.off");
     }
     if (spotifyIdInput && d.spotify_client_id) spotifyIdInput.value = d.spotify_client_id;
+    if (soloistInput && "soloist_ws" in d && document.activeElement !== soloistInput) {
+      soloistInput.value = d.soloist_ws || "";
+    }
+    if (soloistMsg) refreshSoloistState();
     // Read the key, not truthiness: false is the normal value here and the
     // whole point of the setting, so `d.auto_delete_jobs &&` would leave the
     // switch showing whatever it showed last.
@@ -3206,6 +3212,33 @@ async function wireGeneralSettings(overlay) {
       else if (spotifyMsg) spotifyMsg.textContent = i18nT("settings.spotify.saveFailed");
     } catch { /* offline: leave the fields as typed */ }
   };
+  // Says whether the address actually reaches a Soloist, because "saved" and
+  // "connected" are different facts and only the second one is useful.
+  const refreshSoloistState = async () => {
+    if (!soloistMsg) return;
+    try {
+      const s = await (await fetch("/api/soloist", { cache: "no-store" })).json();
+      soloistMsg.textContent = !s.enabled
+        ? i18nT("settings.soloist.off")
+        : s.connected
+          ? i18nT("settings.soloist.on", { device: s.device_name || "Soloist" })
+          : i18nT("settings.soloist.waiting");
+    } catch { /* offline */ }
+  };
+  soloistInput?.addEventListener("change", async () => {
+    try {
+      const r = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ soloist_ws: soloistInput.value.trim() }),
+      });
+      if (r.ok) apply(await r.json());
+      // The connection is attempted after the setting lands, so give it a
+      // moment before reporting whether it found anything.
+      setTimeout(refreshSoloistState, 900);
+    } catch { /* offline: leave the field as typed */ }
+  });
+
   spotifyIdInput?.addEventListener("change", saveSpotify);
   spotifySecretInput?.addEventListener("change", saveSpotify);
 
@@ -3613,6 +3646,14 @@ function openLibraryEditor() {
             <input type="text" class="settings-text-input set-spotify-id" spellcheck="false" autocomplete="off" placeholder="Client ID" data-i18n-placeholder="settings.spotify.id" aria-label="Spotify client ID" data-i18n-aria-label="settings.spotify.id" />
             <input type="password" class="settings-text-input set-spotify-secret" spellcheck="false" autocomplete="off" placeholder="Client secret" data-i18n-placeholder="settings.spotify.secret" aria-label="Spotify client secret" data-i18n-aria-label="settings.spotify.secret" />
             <div class="spotify-msg" role="status" aria-live="polite"></div>
+          </div>
+          <div class="settings-row settings-row-stack">
+            <div class="settings-row-text">
+              <div class="settings-row-title" data-i18n="settings.soloist.title">Follow Spotify Soloist</div>
+              <div class="settings-row-desc" data-i18n="settings.soloist.desc">Optional. Address of a Spotify Soloist WebSocket (its --ws flag), e.g. 127.0.0.1:9090. StemDeck reads what is playing and offers the matching separated track from your library, with the playhead already in the right place. Metadata only — no audio is taken from Spotify.</div>
+            </div>
+            <input type="text" class="settings-text-input set-soloist-ws" spellcheck="false" autocomplete="off" placeholder="127.0.0.1:9090" data-i18n-placeholder="settings.soloist.placeholder" aria-label="Soloist WebSocket address" data-i18n-aria-label="settings.soloist.title" />
+            <div class="soloist-msg" role="status" aria-live="polite"></div>
           </div>
           <div class="settings-row settings-row-stack">
             <div class="settings-row-text">

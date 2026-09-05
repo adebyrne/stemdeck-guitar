@@ -57,6 +57,7 @@ from app.core.settings import (
     get_playlist_max_items,
     get_port,
     get_separation_quality,
+    get_soloist_ws,
     get_spotify_credentials,
     get_video_max_height,
     set_allow_network,
@@ -71,6 +72,7 @@ from app.core.settings import (
     set_playlist_max_items,
     set_port,
     set_separation_quality,
+    set_soloist_ws,
     set_spotify_credentials,
     set_video_max_height,
 )
@@ -207,6 +209,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     except Exception:
         _log.exception("could not sweep orphaned section workspaces")
 
+    # Reads what Spotify is playing, when the user has pointed it at a Soloist.
+    # Off unless configured, and it fails quietly when Soloist is not running:
+    # a Connect device that is switched off is not an error.
+    from app.pipeline.soloist import bridge as soloist_bridge
+
+    soloist_bridge.configure()
+
     resumed = take_pending_resume()
     if resumed:
         jobqueue.pause()
@@ -232,6 +241,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # Stop taking new work. Deliberately not cancelling the in-flight job: it is
     # blocked in asyncio.to_thread, which cannot be cancelled, so it dies with
     # the process exactly as it did before the queue existed.
+    soloist_bridge.stop()
     jobqueue.request_stop()
     # Tear down the persistent demucs worker (#309) so a clean shutdown never
     # leaves it as an orphaned process -- it has no parent-death watchdog of
@@ -359,6 +369,8 @@ def _settings_payload() -> dict[str, object]:
         # secret never leaves the server: the UI only needs to know the state.
         "spotify_configured": all(get_spotify_credentials()),
         "spotify_client_id": get_spotify_credentials()[0] or "",
+        # Address of a Spotify Soloist WebSocket, if the user runs one.
+        "soloist_ws": get_soloist_ws() or "",
         "port": get_port(),
         # The user's choice ("auto" | "cuda" | "mps" | "cpu") drives the UI
         # select; the resolved value shows what jobs will actually run on;
@@ -422,6 +434,15 @@ async def update_settings(request: Request) -> dict[str, object]:
             raise HTTPException(status_code=422, detail=str(e)) from None
         except (TypeError, OSError):
             raise HTTPException(status_code=422, detail="invalid cookies file") from None
+    if "soloist_ws" in body:
+        try:
+            set_soloist_ws(str(body["soloist_ws"] or ""))
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from None
+        # Point the bridge at the new address (or stop it) without a restart.
+        from app.pipeline.soloist import bridge as soloist_bridge
+
+        soloist_bridge.configure()
     if "spotify_client_id" in body or "spotify_client_secret" in body:
         try:
             set_spotify_credentials(

@@ -559,3 +559,28 @@ def set_spotify_credentials(client_id: str | None, secret: str | None) -> bool:
         s["spotify_client_secret"] = sec
         _save()
         return True
+
+
+# ── soloist_ws ──
+# Address of a Spotify Soloist WebSocket (its --ws flag), e.g. "127.0.0.1:9090".
+# Empty by default: this only does anything for someone running Soloist. It is
+# used to read what is playing and nothing else -- no audio crosses over.
+def get_soloist_ws() -> str | None:
+    with _LOCK:
+        value = _ensure().get("soloist_ws")
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def set_soloist_ws(value: str | None) -> str | None:
+    """Store the address, or clear it when given empty/None."""
+    text = (value or "").strip()
+    with _LOCK:
+        if not text:
+            _ensure().pop("soloist_ws", None)
+            _save()
+            return None
+        if len(text) > 200:
+            raise ValueError("address is too long")
+        _ensure()["soloist_ws"] = text
+        _save()
+        return text
