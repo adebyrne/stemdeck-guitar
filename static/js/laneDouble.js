@@ -53,6 +53,25 @@ export const EFFECTS = {
       { key: "q", label: "Res", min: 0.1, max: 14, step: 0.1, value: 1 },
     ],
   },
+  reverb: {
+    label: "Reverb",
+    blurb: "A room built from decaying noise \u2014 size sets how long it rings, damp how dark the tail goes",
+    params: [
+      { key: "mix", label: "Mix", min: 0, max: 1, step: 0.02, value: 0.3 },
+      { key: "size", label: "Size", min: 0.2, max: 6, step: 0.1, value: 1.8 },
+      { key: "damp", label: "Damp", min: 0, max: 1, step: 0.02, value: 0.5 },
+    ],
+  },
+  eq: {
+    label: "EQ",
+    blurb: "Three bands \u2014 a low shelf, a sweepable mid bell, a high shelf. Flat at noon",
+    params: [
+      { key: "low", label: "Low", min: -18, max: 18, step: 0.5, value: 0 },
+      { key: "mid", label: "Mid", min: -18, max: 18, step: 0.5, value: 0 },
+      { key: "midHz", label: "Mid Hz", min: 150, max: 6000, step: 25, value: 900 },
+      { key: "high", label: "High", min: -18, max: 18, step: 0.5, value: 0 },
+    ],
+  },
 };
 
 export function defaultParams(type) {
@@ -69,6 +88,27 @@ function driveCurve(amount) {
     curve[i] = Math.tanh(k * x) / Math.tanh(k);
   }
   return curve;
+}
+
+/* A reverb tail, made rather than sampled: white noise under an exponential
+ * envelope, run through a one-pole low-pass so the damp control can darken it.
+ * Two independent channels, because a mono tail sits in the middle of the
+ * image and stops sounding like a room. */
+function makeImpulse(ctx, seconds, damp) {
+  const sr = ctx.sampleRate;
+  const dur = Math.max(0.1, Math.min(8, seconds));
+  const len = Math.max(1, Math.floor(sr * dur));
+  const buf = ctx.createBuffer(2, len, sr);
+  const k = 1 - Math.max(0, Math.min(1, damp)) * 0.92;
+  for (let c = 0; c < 2; c++) {
+    const out = buf.getChannelData(c);
+    let y = 0;
+    for (let i = 0; i < len; i++) {
+      y += k * (Math.random() * 2 - 1 - y);
+      out[i] = y * Math.pow(1 - i / len, 2.4);
+    }
+  }
+  return buf;
 }
 
 let nextId = 1;
@@ -138,6 +178,54 @@ function makeUnit(ctx, type) {
       if (p.time != null) ramp(delay.delayTime, Math.max(0.01, Math.min(1.5, p.time)));
       if (p.feedback != null) ramp(feedback.gain, Math.max(0, Math.min(0.85, p.feedback)));
     };
+  } else if (type === "reverb") {
+    const convolver = ctx.createConvolver();
+    let built = { size: null, damp: null };
+    let pending = 0;
+    const rebuild = (size, damp) => {
+      if (built.size === size && built.damp === damp) return;
+      built = { size, damp };
+      convolver.buffer = makeImpulse(ctx, size, damp);
+    };
+    rebuild(1.8, 0.5);
+    input.connect(convolver);
+    convolver.connect(wet);
+    extra.push(convolver);
+    apply = (p) => {
+      const size = p.size != null ? p.size : built.size;
+      const damp = p.damp != null ? p.damp : built.damp;
+      if (size === built.size && damp === built.damp) return;
+      // Rendering a tail is not free and a slider fires on every pixel, so the
+      // rebuild trails the drag instead of racing it.
+      clearTimeout(pending);
+      pending = setTimeout(() => rebuild(size, damp), 120);
+    };
+  } else if (type === "eq") {
+    const low = ctx.createBiquadFilter();
+    const mid = ctx.createBiquadFilter();
+    const high = ctx.createBiquadFilter();
+    low.type = "lowshelf";
+    low.frequency.value = 220;
+    mid.type = "peaking";
+    mid.frequency.value = 900;
+    mid.Q.value = 0.9;
+    high.type = "highshelf";
+    high.frequency.value = 3200;
+    // An EQ replaces the signal rather than sitting beside it, so the clean
+    // path is off from the start; it has no mix control to turn it back on.
+    dry.gain.value = 0;
+    input.connect(low);
+    low.connect(mid);
+    mid.connect(high);
+    high.connect(wet);
+    extra.push(low, mid, high);
+    apply = (p) => {
+      const dB = (v) => Math.max(-24, Math.min(24, v));
+      if (p.low != null) ramp(low.gain, dB(p.low));
+      if (p.mid != null) ramp(mid.gain, dB(p.mid));
+      if (p.high != null) ramp(high.gain, dB(p.high));
+      if (p.midHz != null) ramp(mid.frequency, Math.max(80, Math.min(9000, p.midHz)));
+    };
   } else if (type === "filter") {
     const biquad = ctx.createBiquadFilter();
     biquad.type = "lowpass";
@@ -164,7 +252,7 @@ function makeUnit(ctx, type) {
         ramp(wet.gain, m);
         // Delay and chorus add to the signal rather than replacing it; growl
         // and the filter are meant to be heard instead of the clean sound.
-        ramp(dry.gain, type === "delay" || type === "chorus" ? 1 : 1 - m);
+        ramp(dry.gain, type === "delay" || type === "chorus" || type === "reverb" ? 1 : 1 - m);
       }
       apply(p);
     },

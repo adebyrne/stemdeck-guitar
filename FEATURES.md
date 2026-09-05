@@ -74,11 +74,17 @@ carry to the double for free.
 - Harmonies from −6 to +6 semitones (the worklet's range — a fifth *above* is
   out of reach, so the button offers the fifth below, which is the same pitch
   class an octave down).
-- Chorus (a short delay wobbled by an LFO — this is where "slight detune"
-  lives, since the buses are whole semitones), growl (tanh shaper blended
-  against dry), and delay with feedback.
+- An ordered *chain* of effects per double — as many as you like, in the order
+  you add them, two of the same kind if that is what it takes: chorus (a short
+  delay wobbled by an LFO — this is where "slight detune" lives, since the
+  buses are whole semitones), delay with feedback, reverb (a tail generated
+  from decaying noise, with size and damping), growl (tanh shaper blended
+  against dry), a resonant low-pass filter, and a three-band EQ with a
+  sweepable mid.
+- The controls live in one rack at the bottom of the window with a tab per
+  doubled lane, so nothing hides under the fold of the mixer's scroll strip.
 - `static/js/laneDouble.js` is shared by both audio engines, which have the
-  same topology.
+  same topology; `static/js/fxrack.js` is the UI.
 
 ---
 

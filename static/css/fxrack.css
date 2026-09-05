@@ -166,7 +166,7 @@
   text-transform: uppercase;
   color: var(--muted);
 }
-.fxrack-slider span { min-width: 34px; }
+.fxrack-slider span { min-width: 44px; }
 .fxrack-slider input[type="range"] {
   flex: 1;
   min-width: 62px;
