@@ -144,7 +144,7 @@ source it was allowed to download.
   every few seconds rather than a firehose.
 - `app/pipeline/soloist.py` + `app/api/soloist.py` + `static/js/soloist.js`,
   with `tests/test_soloist.py` running a stand-in Soloist over a real
-  WebSocket.
+  WebSocket and `tests/js/soloist-clock.test.mjs` on the interpolation.
 
 ---
 

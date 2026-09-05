@@ -17,7 +17,7 @@
  */
 
 import * as state from "./state.js";
-import { loadTrackIntoStudio } from "./catalog.js";
+import { playheadAt } from "./soloistClock.js";
 
 const FOLLOW_KEY = "stemdeck.soloist.follow";
 // Playing: often enough that a track change is noticed within a verse. Idle or
@@ -29,11 +29,12 @@ const POLL_OFF_MS = 30000;
 // jitter the playhead.
 const SEEK_TOLERANCE_SEC = 1.5;
 
-const chip = document.getElementById("soloist-chip");
-const titleEl = document.getElementById("soloist-title");
-const labelEl = document.getElementById("soloist-label");
-const openBtn = document.getElementById("soloist-open");
-const followBtn = document.getElementById("soloist-follow");
+const byId = (id) => (typeof document === "undefined" ? null : document.getElementById(id));
+const chip = byId("soloist-chip");
+const titleEl = byId("soloist-title");
+const labelEl = byId("soloist-label");
+const openBtn = byId("soloist-open");
+const followBtn = byId("soloist-follow");
 
 // Plain localStorage with a guard: a private window or a browser set to block
 // site data throws on access, and a remembered toggle is not worth a crash.
@@ -48,22 +49,18 @@ let takenAt = 0;
 let timer = null;
 let lastFollowed = "";
 
-/** Where Spotify's playhead is now, in seconds, or null. */
 function position() {
-  const track = snapshot?.track;
-  if (!track || !track.timestamp_ms) return null;
-  // Two clocks: Soloist's (timestamp_ms) and StemDeck's (server_time_ms).
-  // Usually the same machine, and NTP-close when they are not.
-  const serverOffset = (snapshot.server_time_ms || 0) - track.timestamp_ms;
-  const since = Date.now() - takenAt;
-  const speed = track.speed ?? (track.status === "playing" ? 1 : 0);
-  return Math.max(0, (track.position_ms + (serverOffset + since) * speed) / 1000);
+  return playheadAt(snapshot, takenAt, Date.now());
 }
 
 async function openMatch({ auto = false } = {}) {
   const match = snapshot?.match;
   if (!match) return;
   if (auto) lastFollowed = match.job_id;
+  // Imported here rather than at the top: catalog.js pulls in the whole studio
+  // (and its vendored player), which would make this module impossible to load
+  // anywhere but a browser. The browser has it cached by the time this runs.
+  const { loadTrackIntoStudio } = await import("./catalog.js");
   await loadTrackIntoStudio(match.job_id);
   const target = position();
   if (target == null) return;
@@ -142,21 +139,25 @@ async function poll() {
   timer = setTimeout(poll, next);
 }
 
-openBtn?.addEventListener("click", () => (snapshot?.match ? openMatch() : separate()));
-followBtn?.addEventListener("click", () => {
-  follow = !follow;
-  remember(FOLLOW_KEY, follow ? "1" : "0");
-  // Turning it on should act on what is already playing, not wait for the
-  // next track.
-  lastFollowed = "";
-  render();
-});
+// Everything below is the browser half. Guarded so the interpolation above can
+// be imported and tested under plain node (tests/js/soloist-playhead.test.mjs).
+if (typeof document !== "undefined" && chip) {
+  openBtn?.addEventListener("click", () => (snapshot?.match ? openMatch() : separate()));
+  followBtn?.addEventListener("click", () => {
+    follow = !follow;
+    remember(FOLLOW_KEY, follow ? "1" : "0");
+    // Turning it on should act on what is already playing, not wait for the
+    // next track.
+    lastFollowed = "";
+    render();
+  });
 
-// A hidden tab is not watching anything; resume promptly when it comes back.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible") return;
-  clearTimeout(timer);
+  // A hidden tab is not watching anything; resume promptly when it comes back.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    clearTimeout(timer);
+    poll();
+  });
+
   poll();
-});
-
-poll();
+}
