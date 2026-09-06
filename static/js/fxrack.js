@@ -33,10 +33,71 @@ const engine = () => state.audioEngine;
 const doubled = () => engine()?.listDoubles?.() ?? [];
 let selected = null;
 
+// ── remembering a chain ──────────────────────────────────────────────────────
+//
+// Switching the chip off used to throw the chain away, so switching it back on
+// gave you a fresh chorus and the work was gone. A double is a live audio graph
+// and cannot simply be paused, so instead the *description* of it is kept here
+// and replayed when it comes back. That is also what makes a Save button
+// unnecessary: there is no moment at which the rack holds something that is not
+// already written down.
+//
+// Keyed by job, so two tracks do not inherit each other's effects, and held in
+// localStorage so a reload does not lose them either.
+const SAVE_KEY = "stemdeck.fx.chains";
+const MAX_JOBS = 12;
+
+let jobId = null;
+/** name -> {pitch, level, effects: [{type, params}]} for the current job. */
+let saved = new Map();
+
+const readStore = () => {
+  try { return JSON.parse(localStorage.getItem(SAVE_KEY) || "{}") || {}; } catch { return {}; }
+};
+
+function persist() {
+  if (!jobId) return;
+  try {
+    const store = readStore();
+    if (saved.size) store[jobId] = Object.fromEntries(saved);
+    else delete store[jobId];
+    // Oldest-first eviction: the object keeps insertion order, and a job whose
+    // chains were last touched longest ago is the one to forget.
+    const keys = Object.keys(store);
+    for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_JOBS))) delete store[stale];
+    localStorage.setItem(SAVE_KEY, JSON.stringify(store));
+  } catch { /* private window, or storage full: the session still works */ }
+}
+
+/** Write down whatever the rack currently holds for one lane. */
+function remember(name) {
+  const info = engine()?.getDouble?.(name);
+  if (!info) return;
+  saved.set(name, {
+    pitch: info.pitch,
+    level: info.level,
+    effects: info.effects.map((e) => ({ type: e.type, params: { ...e.params } })),
+  });
+  persist();
+}
+
+function loadSaved(id) {
+  jobId = id || null;
+  saved = new Map(Object.entries((jobId && readStore()[jobId]) || {}));
+}
+
 const laneRow = (name) => document.querySelector(`.lane-header[data-stem="${CSS.escape(name)}"]`);
 const pretty = (name) => name.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 // ── rendering ────────────────────────────────────────────────────────────────
+
+// A slider drag fires on every pixel; writing to localStorage that often is
+// pointless. The audio still changes immediately -- only the note of it waits.
+let rememberTimer = 0;
+function rememberSoon(name) {
+  clearTimeout(rememberTimer);
+  rememberTimer = setTimeout(() => remember(name), 250);
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -82,6 +143,7 @@ function effectCard(name, fx) {
   kill.title = `Remove this ${EFFECTS[fx.type]?.label ?? fx.type}`;
   kill.addEventListener("click", () => {
     engine()?.removeEffect?.(name, fx.id);
+    remember(name);
     render();
   });
   head.append(kill);
@@ -93,7 +155,10 @@ function effectCard(name, fx) {
       slider({
         ...p,
         value: fx.params[p.key] ?? p.value,
-        onInput: (v) => engine()?.setEffect?.(name, fx.id, { [p.key]: v }),
+        onInput: (v) => {
+          engine()?.setEffect?.(name, fx.id, { [p.key]: v });
+          rememberSoon(name);
+        },
       }),
     );
   }
@@ -132,6 +197,7 @@ function render() {
     }
     b.addEventListener("click", () => {
       engine()?.setDouble?.(selected, { pitch: h.semitones });
+      remember(selected);
       render();
     });
     harmony.append(b);
@@ -144,13 +210,20 @@ function render() {
       max: 1.4,
       step: 0.02,
       value: info.level,
-      onInput: (v) => engine()?.setDouble?.(selected, { level: v }),
+      onInput: (v) => {
+        engine()?.setDouble?.(selected, { level: v });
+        rememberSoon(selected);
+      },
     }),
   );
   const drop = el("button", "fxrack-drop", "Remove double");
   drop.type = "button";
   drop.addEventListener("click", () => {
+    // An explicit Remove means forget it, unlike the chip, which only
+    // switches it off.
     engine()?.removeDouble?.(selected);
+    saved.delete(selected);
+    persist();
     selected = null;
     render();
   });
@@ -169,6 +242,7 @@ function render() {
     b.title = spec.blurb;
     b.addEventListener("click", () => {
       engine()?.addEffect?.(selected, type);
+      remember(selected);
       render();
     });
     add.append(b);
@@ -187,6 +261,13 @@ function syncChips() {
     const name = chip.closest(".lane-header")?.dataset.stem;
     chip.classList.toggle("on", on.has(name));
     chip.setAttribute("aria-pressed", String(on.has(name)));
+    // A lane that is switched off but has a chain waiting is worth marking:
+    // otherwise the only way to find out is to switch it on.
+    const waiting = !on.has(name) && saved.has(name);
+    chip.classList.toggle("has-saved", waiting);
+    chip.title = waiting
+      ? "Switch the saved effects back on"
+      : "Double this stem and put effects on the copy";
   }
 }
 
@@ -205,10 +286,15 @@ function mountChips() {
         event.stopPropagation();
         const e = engine();
         if (!e?.addDouble) return;
-        if (e.hasDouble(name)) e.removeDouble(name);
-        else {
-          e.addDouble(name);
+        if (e.hasDouble(name)) {
+          // Write it down before it is torn down, so the switch is a switch
+          // and not a delete.
+          remember(name);
+          e.removeDouble(name);
+        } else {
+          e.addDouble(name, saved.get(name) ?? undefined);
           selected = name;
+          remember(name);
         }
         render();
       });
@@ -220,7 +306,12 @@ function mountChips() {
 }
 
 closeBtn?.addEventListener("click", () => {
-  for (const name of doubled()) engine()?.removeDouble?.(name);
+  // Closing the rack switches the doubles off; it does not throw the chains
+  // away. Every chip lights again with what it had.
+  for (const name of doubled()) {
+    remember(name);
+    engine()?.removeDouble?.(name);
+  }
   render();
 });
 
@@ -232,7 +323,8 @@ render();
 // A new track means a new engine, and every double went with the old one. The
 // stems take a few seconds to decode, so the switches are re-checked as the
 // engine comes up rather than once while it is still empty.
-window.addEventListener("stemdeck:job-loaded", () => {
+window.addEventListener("stemdeck:job-loaded", (event) => {
+  loadSaved(event?.detail?.jobId);
   selected = null;
   render();
   for (const delay of [0, 600, 1500, 3000, 6000, 10000]) {

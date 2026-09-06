@@ -233,6 +233,12 @@
 }
 .fx-chip:hover:not(:disabled) { opacity: 0.85; }
 .fx-chip:disabled { opacity: 0.2; cursor: default; }
+/* Switched off, but a chain is remembered for it. Dashed rather than filled:
+   there is something here, and it is not currently making a sound. */
+.fx-chip.has-saved:not(.on) {
+  border-style: dashed;
+  opacity: 0.85;
+}
 .fx-chip.on {
   opacity: 1;
   color: #0b0f12;
@@ -240,3 +246,17 @@
   border-color: var(--accent);
 }
 .fx-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+/* Renaming in place: the input takes the title's own type so the text does not
+   jump when you double-click it. */
+.track-title-input {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  border-bottom: 1px solid var(--accent, #6ea8fe);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}

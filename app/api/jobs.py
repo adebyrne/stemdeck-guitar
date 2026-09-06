@@ -331,6 +331,50 @@ def get_job(job_id: str) -> dict:
     return _job_state(job)
 
 
+class TitleBody(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+@router.patch("/{job_id}")
+def rename_job(job_id: str, body: TitleBody) -> dict:
+    """Rename a track.
+
+    The title lives in two places that have to agree: the registry, which is
+    what the library and every API response read, and the job's metadata.json,
+    which is what a restart rebuilds the registry from. Writing only the first
+    means the name reverts the next time StemDeck starts -- which is exactly how
+    a job whose metadata was never written ends up called "Recovered track".
+    """
+    if not JOB_ID_RE.match(job_id):
+        raise HTTPException(status_code=404, detail="job not found")
+    job = registry_get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(status_code=422, detail="title cannot be blank")
+
+    job_dir = (JOBS_DIR / job_id).resolve()
+    if not job_dir.is_relative_to(JOBS_DIR.resolve()):
+        raise HTTPException(status_code=404, detail="job not found")
+    meta_path = job_dir / "metadata.json"
+    if job_dir.is_dir():
+        try:
+            meta: dict = {}
+            if meta_path.is_file():
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["title"] = title
+            _write_json_atomic(meta_path, meta)
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.exception("failed to write title for %s: %s", job_id, exc)
+            raise HTTPException(status_code=500, detail="failed to save the name") from exc
+
+    _set(job, title=title)
+    registry_persist(JOBS_DIR)
+    return {"job_id": job_id, "title": title}
+
+
 @router.post("/{job_id}/cancel")
 def cancel_job(job_id: str) -> dict:
     """Request cancellation of a running job. Idempotent for terminal jobs."""

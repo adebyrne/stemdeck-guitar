@@ -14,7 +14,7 @@ from collections import deque
 from pathlib import Path
 from typing import NamedTuple
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
@@ -80,6 +80,13 @@ MIXDOWN_CODECS = {ext: [*args, "-f", ext] for ext, args in _ENCODE_ARGS.items()}
 # is patched afterwards. mp4 is handled separately by get_video_mixdown, which
 # already muxes fragmented (frag_keyframe+empty_moov) for exactly this reason.
 _SEEKABLE_OUTPUT_EXTS = frozenset({"wav", "flac", "mp3"})
+
+# Ceiling on a browser-rendered mix posted back for encoding. 24-bit stereo at
+# 48 kHz is about 17 MB a minute, so this is a bit over an hour of audio -- far
+# more than the renderer itself will attempt (see MAX_WET_SECONDS in
+# static/js/wetExport.js), and small enough that a stray POST cannot fill the
+# disk while it is being read.
+MAX_ENCODE_UPLOAD_BYTES = 1_200_000_000
 MIXDOWN_MEDIA_TYPES = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -904,6 +911,99 @@ async def get_mixdown(
         media_type=media_type,
         headers=headers,
     )
+
+
+@router.post("/jobs/{job_id}/encode.{ext}", response_model=None)
+async def encode_upload(job_id: str, ext: str, request: Request) -> Response:
+    """Encode a WAV the browser rendered into one of the offered formats.
+
+    The ordinary mixdown is rendered here from the stems, which is why it has no
+    idea the FX rack exists: doubles and effects live in the browser's audio
+    graph. Rather than write every effect a second time in ffmpeg filters and
+    keep the two in step for ever, the browser renders what it is already
+    playing and posts the result here purely to be encoded.
+
+    Nothing about the upload is trusted: it is written to a temp file, handed to
+    ffmpeg as an ordinary decode, and deleted afterwards. ffmpeg rejects
+    anything that is not audio, and the output format comes from the same
+    allowlist the server-side mixdown uses.
+    """
+    if ext not in MIXDOWN_CODECS:
+        raise HTTPException(status_code=422, detail=f"unsupported format: {ext}")
+    if registry_get(job_id) is None:
+        raise HTTPException(status_code=404, detail="job not found")
+
+    body = await request.body()
+    if not body:
+        raise HTTPException(status_code=422, detail="empty upload")
+    if len(body) > MAX_ENCODE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"render is larger than {MAX_ENCODE_UPLOAD_BYTES // (1 << 20)} MB",
+        )
+
+    is_region = request.query_params.get("region") in ("1", "true", "yes")
+    tmp = Path(tempfile.mkdtemp(prefix="stemdeck-encode-")) / "render.wav"
+    tmp.write_bytes(body)
+    cmd = [
+        ffmpeg_executable(),
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-i",
+        str(tmp),
+        *MIXDOWN_CODECS[ext],
+        "-ar",
+        str(get_export_sample_rate()),
+    ]
+    headers = {
+        "Content-Disposition": (
+            f'attachment; filename="{_mixdown_download_name(job_id, ext, is_region)}"'
+        )
+    }
+    context = f"encode job={job_id} ext={ext} bytes={len(body)}"
+    try:
+        if ext in _SEEKABLE_OUTPUT_EXTS:
+            rendered = await _render_to_file(cmd, f".{ext}", context=context)
+            return FileResponse(
+                rendered,
+                media_type=MIXDOWN_MEDIA_TYPES[ext],
+                headers=headers,
+                background=BackgroundTask(_cleanup_encode, tmp, rendered),
+            )
+        # ogg streams, so the upload can only be removed once ffmpeg is done
+        # with it -- which is what the generator's own completion means.
+        return StreamingResponse(
+            _stream_and_cleanup([*cmd, "pipe:1"], context, tmp),
+            media_type=MIXDOWN_MEDIA_TYPES[ext],
+            headers=headers,
+        )
+    except Exception:
+        _cleanup_encode(tmp, None)
+        raise
+
+
+async def _stream_and_cleanup(cmd: list[str], context: str, upload: Path):
+    try:
+        async for chunk in _stream_ffmpeg(cmd, context=context):
+            yield chunk
+    finally:
+        _cleanup_encode(upload, None)
+
+
+def _cleanup_encode(upload: Path, rendered: Path | None) -> None:
+    for path in (upload, rendered):
+        if path is None:
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.debug("could not remove %s", path, exc_info=True)
+    try:
+        upload.parent.rmdir()
+    except OSError:
+        pass
 
 
 def _title_slug(title: str | None) -> str:

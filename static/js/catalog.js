@@ -658,6 +658,79 @@ export async function loadTrackIntoStudio(trackId) {
   initSections(trackId, track.sections, track.duration || 0);
 }
 
+/**
+ * Rename a track, everywhere at once.
+ *
+ * Three copies of the name have to agree or it comes back: this catalogue, the
+ * server's registry, and the job's metadata.json (which is what a restart
+ * rebuilds from). The server handles the last two; this handles the first, and
+ * only after the server has accepted -- an optimistic rename that failed would
+ * leave the library disagreeing with every future reload.
+ */
+export async function renameTrack(trackId, rawTitle) {
+  const title = (rawTitle || "").trim().replace(/\s+/g, " ").slice(0, 200);
+  const track = tracks[trackId];
+  if (!track || !title || title === track.title) return false;
+  const res = await fetch(`/api/jobs/${trackId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) return false;
+  track.title = title;
+  saveState();
+  render();
+  if (_currentTrackId === trackId) applyTrackInfoToPanel(track);
+  return true;
+}
+
+/**
+ * Double-click the track name to rename it. An input in place rather than a
+ * dialog: the name is right there, and typing over it is what everyone tries
+ * first. Enter commits, Escape and clicking away abandon.
+ */
+function wireTitleRename() {
+  if (!titleEl || titleEl.dataset.renameReady === "1") return;
+  titleEl.dataset.renameReady = "1";
+  titleEl.title = i18nT("track.renameHint");
+  titleEl.addEventListener("dblclick", () => {
+    const id = _currentTrackId;
+    const track = id && tracks[id];
+    if (!track || titleEl.querySelector("input")) return;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "track-title-input";
+    input.value = track.title || "";
+    input.maxLength = 200;
+    const previous = titleEl.textContent;
+    titleEl.textContent = "";
+    titleEl.appendChild(input);
+    input.focus();
+    input.select();
+
+    let settled = false;
+    const finish = async (commit) => {
+      if (settled) return;
+      settled = true;
+      const wanted = input.value;
+      input.remove();
+      titleEl.textContent = previous;
+      if (commit) {
+        const ok = await renameTrack(id, wanted);
+        if (!ok && wanted.trim() && wanted.trim() !== track.title) {
+          titleEl.textContent = previous;
+        }
+      }
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      if (e.key === "Escape") { e.preventDefault(); finish(false); }
+      e.stopPropagation(); // the studio has single-key shortcuts
+    });
+    input.addEventListener("blur", () => finish(true));
+  });
+}
+
 export function setCurrentTrack(trackId) {
   _currentTrackId = trackId;
   for (const el of document.querySelectorAll(".cat-item.active")) el.classList.remove("active");
@@ -3999,6 +4072,7 @@ export async function initCatalog() {
   wireCatalogToggle();
   wireCatalogRailViews();
   wireCatalogSearch();
+  wireTitleRename();
   wireWidgets();
   wireMainPanelDrop();
   wireRailTrashDrop();

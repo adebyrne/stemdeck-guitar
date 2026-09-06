@@ -83,6 +83,21 @@ carry to the double for free.
   sweepable mid.
 - The controls live in one rack at the bottom of the window with a tab per
   doubled lane, so nothing hides under the fold of the mixer's scroll strip.
+- A chain survives being switched off. The chip is a switch, not a delete: the
+  description of the chain (interval, level, every effect and its settings) is
+  written down as you build it and replayed when you switch it back on, kept per
+  track so two songs do not inherit each other's effects. That is also why there
+  is no Save button -- there is no moment at which the rack holds something that
+  is not already written down. A lane that is off with a chain waiting shows a
+  dashed chip.
+- **Export Mix → Include FX** renders the mix in the browser, through the same
+  audio graph you are listening to, so doubles, harmonies and effects are in the
+  file. Leave it unticked and the export is the server's, rendered from the raw
+  stems, which is faster and exactly what it always was -- both are there
+  because both are wanted. WAV is written in the page; the other formats are
+  posted to `/api/jobs/{id}/encode.{ext}` purely so ffmpeg can encode them.
+  `static/js/wetExport.js` builds the offline graph out of `laneDouble`'s own
+  `buildChain`, so there is no second implementation of the effects to drift.
 - `static/js/laneDouble.js` is shared by both audio engines, which have the
   same topology; `static/js/fxrack.js` is the UI.
 
@@ -116,6 +131,20 @@ song*.
   read.
 - `app/pipeline/spotify.py`, with `tests/test_spotify_link.py` covering the
   link shapes and the ranking.
+
+### Renaming a track
+
+Double-click the track name in the studio. The name is written to the registry
+*and* to the job's `metadata.json`, because the latter is what a restart
+rebuilds the library from -- writing only the first means the name reverts on
+the next launch. `PATCH /api/jobs/{id}`.
+
+This also gives "Recovered track abc123" somewhere to go: that placeholder is
+what the registry falls back to when a job's stems are on disk but its metadata
+was never written, which happens if the process dies in the window between the
+two.
+
+---
 
 ### Follow what Spotify is playing
 

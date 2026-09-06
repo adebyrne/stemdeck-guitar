@@ -4,7 +4,7 @@ import {
   currentJobId, vocalSplitMode, vocalSplitModeReady, setVocalSplitMode,
 } from "./state.js";
 import { STEM_NAMES, syncStemNamesFromAPI } from "./constants.js";
-import { renderEmptyShell, buildStripStems, downloadCurrentMix, downloadCurrentVideo, downloadAllStemsZip, downloadLogicExport, downloadRegionMix, drawFooterPlaceholder } from "./player.js";
+import { renderEmptyShell, buildStripStems, downloadCurrentMix, downloadCurrentVideo, downloadAllStemsZip, downloadLogicExport, downloadRegionMix, downloadWetMix, mixSpec, drawFooterPlaceholder } from "./player.js";
 import { wireJobForm, showError } from "./job.js";
 import { initSearch } from "./search.js";
 import { wireTransportButtons } from "./transport.js";
@@ -246,6 +246,8 @@ function wireFooterControls() {
   const itemStems  = document.getElementById("t-export-stems");
   const itemLogic  = document.getElementById("t-export-logic");
   const itemRegion = document.getElementById("t-export-region");
+  const fxOpt = document.getElementById("t-export-fx");
+  const fxWrap = document.getElementById("t-export-fx-wrap");
   const mixDescEl  = itemMix?.querySelector(".chip-item-desc");
   // Only the rows actually visible in the current format mode (MP4 hides the
   // audio-only Stems/Region rows).
@@ -281,6 +283,7 @@ function wireFooterControls() {
       btn?.setAttribute("aria-checked", String(f === val));
     }
     applyFormatState();
+    refreshFxOption();
   }
   fmtWav?.addEventListener("click", (e) => { e.stopPropagation(); setFormat("wav"); });
   fmtMp3?.addEventListener("click", (e) => { e.stopPropagation(); setFormat("mp3"); });
@@ -415,8 +418,41 @@ function wireFooterControls() {
   });
 
   // Export Mix: MP4 produces the video; any other format an audio mix.
+  // "Include FX" only means anything when something is actually doubled, and
+  // MP4 is muxed server-side against the source video, so it has no wet path.
+  const wetWanted = () => !!fxOpt?.checked && format !== "mp4";
+  function refreshFxOption() {
+    if (!fxWrap) return;
+    const available = (mixSpec()?.doubles.length ?? 0) > 0 && format !== "mp4";
+    fxWrap.classList.toggle("hidden", !available);
+    if (!available && fxOpt) fxOpt.checked = false;
+  }
+  exportBtn?.addEventListener("click", refreshFxOption);
+
+  /**
+   * The wet render happens in the page and takes seconds, so it reports where
+   * it has got to rather than leaving a frozen button. A render whose peak went
+   * past full scale says so afterwards -- it is the one way the FX can spoil a
+   * file without any error occurring.
+   */
+  function runWetExport(region) {
+    return runExport((onStart) => {
+      onStart();
+      return downloadWetMix(format, {
+        region,
+        onProgress: (fraction, phrase) => {
+          if (exportLabel) exportLabel.textContent = `${phrase} ${Math.round(fraction * 100)}%`;
+        },
+      }).then((result) => {
+        if (result && result.peak > 1) showError(t("export.clipped"), null, { retry: false });
+        return result;
+      });
+    }, t("export.allMuted"));
+  }
+
   itemMix?.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (wetWanted()) return runWetExport(null);
     runExport(
       (onStart) => (format === "mp4" ? downloadCurrentVideo(onStart) : downloadCurrentMix(format, onStart)),
       t("export.allMuted"),
@@ -426,6 +462,7 @@ function wireFooterControls() {
   itemRegion?.addEventListener("click", (e) => {
     e.stopPropagation();
     if (itemRegion.getAttribute("aria-disabled") === "true") return;
+    if (wetWanted()) return runWetExport({ start: loopStart, end: loopEnd });
     runExport((onStart) => downloadRegionMix(format, onStart), t("export.allMuted"));
   });
 

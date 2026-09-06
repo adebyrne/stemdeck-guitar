@@ -1822,6 +1822,99 @@ function _exportFilename(ext) {
 // The download functions return true when a download was triggered and false
 // when there is nothing audible to export (every lane muted), so the caller can
 // surface a message.
+/**
+ * What the mix currently *is*, in a form the offline renderer can rebuild.
+ *
+ * The server render takes stems and gains over a URL; the wet render needs the
+ * same plus the pitch each lane sits at and every double hanging off it. One
+ * function so the two exports cannot disagree about which lanes are audible.
+ */
+export function mixSpec() {
+  if (!currentJobId) return null;
+  const engine = audioEngine;
+  const { names, gains } = _effectiveMixGains();
+  if (!names.length) return null;
+  const byName = new Map(_currentStems.map((s) => [s.name, s]));
+  const stems = names.map((name, i) => ({
+    name,
+    url: byName.get(name)?.url,
+    gain: gains[i],
+    pitch: engine?.getStemPitch?.(name) ?? 0,
+    pitchable: engine?.isStemPitchable?.(name) !== false,
+  }));
+  const doubles = [];
+  for (const name of engine?.listDoubles?.() ?? []) {
+    // A double of a lane that is muted or soloed out is silent live, so it is
+    // silent here too rather than reappearing in the file.
+    if (!names.includes(name)) continue;
+    const info = engine.getDouble(name);
+    if (info) doubles.push({ name, level: info.level, pitch: info.pitch, effects: info.effects });
+  }
+  return {
+    jobId: currentJobId,
+    stems,
+    doubles,
+    duration: engine?.getDuration?.() ?? 0,
+    sampleRate: 44100,
+    filename: _exportFilename,
+  };
+}
+
+/**
+ * Render the mix with its effects and hand it back as a file.
+ *
+ * WAV is written here and downloaded directly. Everything else is posted to the
+ * server purely to be encoded -- ffmpeg is already there, and shipping a FLAC
+ * encoder into the page to avoid one localhost round trip would be silly.
+ */
+export async function downloadWetMix(ext = "wav", { region = null, onProgress } = {}) {
+  const spec = mixSpec();
+  if (!spec) return false;
+  const { renderWetMix, encodeWav, peakOf } = await import("./wetExport.js");
+  const rendered = await renderWetMix(spec, (fraction, phrase) => onProgress?.(fraction, phrase));
+  const buffer = region ? _sliceBuffer(rendered, region.start, region.end) : rendered;
+  const blob = encodeWav(buffer);
+  const name = _exportFilename(ext).replace("_exported_mix", region ? "_region" : "_exported_mix");
+
+  if (ext === "wav") {
+    const url = URL.createObjectURL(blob);
+    _triggerDownload(url, name);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return { peak: peakOf(buffer) };
+  }
+  onProgress?.(1, "Encoding…");
+  const res = await fetch(
+    `/api/jobs/${spec.jobId}/encode.${ext}${region ? "?region=1" : ""}`,
+    { method: "POST", headers: { "Content-Type": "audio/wav" }, body: blob },
+  );
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail || detail; } catch { /* not JSON */ }
+    throw new Error(detail);
+  }
+  const encoded = await res.blob();
+  const url = URL.createObjectURL(encoded);
+  _triggerDownload(url, name);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return { peak: peakOf(buffer) };
+}
+
+/** The region of a rendered buffer, sample-accurate. */
+function _sliceBuffer(buffer, start, end) {
+  const from = Math.max(0, Math.floor(start * buffer.sampleRate));
+  const to = Math.min(buffer.length, Math.ceil(end * buffer.sampleRate));
+  const frames = Math.max(1, to - from);
+  const out = new AudioBuffer({
+    numberOfChannels: buffer.numberOfChannels,
+    length: frames,
+    sampleRate: buffer.sampleRate,
+  });
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    out.copyToChannel(buffer.getChannelData(c).subarray(from, to), c);
+  }
+  return out;
+}
+
 export function downloadCurrentMix(ext = "wav", onTransferStart) {
   const url = _mixdownUrl(ext, false);
   if (!url) return false;

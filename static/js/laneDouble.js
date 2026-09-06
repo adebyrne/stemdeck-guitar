@@ -118,7 +118,7 @@ let nextId = 1;
  * the chain can be reordered or cut without any of them needing to know what
  * the others are.
  */
-function makeUnit(ctx, type) {
+export function makeUnit(ctx, type) {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const wet = ctx.createGain();
@@ -328,7 +328,12 @@ export function createDoubles({ ctx, buses, lane, isPlaying, fade = 0.06, hold =
       };
     },
 
-    addDouble(name, { level = 0.7, effects = ["chorus"] } = {}) {
+    /**
+     * @param effects  either a type name or {type, params} -- the second form
+     *                 is how a chain that was switched off comes back exactly
+     *                 as it was, rather than as a fresh default.
+     */
+    addDouble(name, { level = 0.7, pitch = 0, effects = ["chorus"] } = {}) {
       const l = lane(name);
       if (!l) return false;
       if (doubles.has(name)) return true;
@@ -338,7 +343,7 @@ export function createDoubles({ ctx, buses, lane, isPlaying, fade = 0.06, hold =
         analyser: ctx.createAnalyser(),
         units: [],
         bus: null,
-        pitch: 0,
+        pitch: clampPitch(pitch),
         pitchable: l.pitchable !== false,
         level,
       };
@@ -348,7 +353,11 @@ export function createDoubles({ ctx, buses, lane, isPlaying, fade = 0.06, hold =
       doubles.set(name, d);
       rewire(d);
       route(d, true);
-      for (const type of effects) api.addEffect(name, type);
+      for (const entry of effects) {
+        const type = typeof entry === "string" ? entry : entry?.type;
+        const id = api.addEffect(name, type);
+        if (id && entry?.params) api.setEffect(name, id, entry.params);
+      }
       return true;
     },
 
@@ -410,4 +419,30 @@ export function createDoubles({ ctx, buses, lane, isPlaying, fade = 0.06, hold =
   };
 
   return api;
+}
+
+
+/**
+ * Build one double's effect chain in an arbitrary context and hand back its
+ * ends. The offline mixdown uses this so that "export what I hear" is rendered
+ * by the code that makes the sound in the first place, rather than by a second
+ * implementation that drifts from it.
+ *
+ * @param effects  [{type, params}] in order.
+ * @returns {input, output, units}
+ */
+export function buildChain(ctx, effects = []) {
+  const input = ctx.createGain();
+  const units = [];
+  let node = input;
+  for (const entry of effects) {
+    const type = typeof entry === "string" ? entry : entry?.type;
+    if (!EFFECTS[type]) continue;
+    const unit = makeUnit(ctx, type);
+    if (entry?.params) unit.set(entry.params);
+    node.connect(unit.input);
+    node = unit.output;
+    units.push(unit);
+  }
+  return { input, output: node, units };
 }
