@@ -7,11 +7,42 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  max-height: 40vh;
+  /* Bounded, and modestly: this shares a column with the mixer and the bass
+     view, and 40vh of a laptop screen starved both of them. A long chain
+     scrolls inside the body rather than growing the panel. */
+  max-height: min(34vh, 260px);
   border-top: 1px solid var(--border);
   background: var(--panel);
 }
 .fxrack[hidden] { display: none; }
+/* Collapsed to its header: the effects keep playing, the space goes back to
+   the neck and the tab. */
+.fxrack.collapsed { max-height: none; }
+.fxrack.collapsed .fxrack-body { display: none; }
+.fxrack.collapsed .fxrack-head { border-bottom: none; }
+.fxrack-collapse {
+  height: 22px;
+  width: 24px;
+  flex-shrink: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: transform var(--t-fast), color var(--t-fast);
+}
+.fxrack-collapse:hover { color: var(--fg); border-color: var(--border-strong); }
+.fxrack.collapsed .fxrack-collapse { transform: rotate(-90deg); }
+/* What is switched on, named in the header so a collapsed rack still says so. */
+.fxrack-summary {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fxrack:not(.collapsed) .fxrack-summary { display: none; }
+.fxrack.collapsed .fxrack-tabs { display: none; }
 
 .fxrack-head {
   display: flex;
@@ -49,8 +80,11 @@
 }
 .fxrack-close {
   height: 22px;
-  padding: 0 9px;
-  font-size: 11px;
+  width: 24px;
+  flex-shrink: 0;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
   color: var(--muted);
   background: transparent;
   border: 1px solid var(--border);
@@ -62,6 +96,7 @@
 .fxrack-body {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
   display: flex;
   gap: 14px;
   padding: 10px 12px 12px;

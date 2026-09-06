@@ -17,6 +17,9 @@
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.38);
   font-size: 12px;
 }
+/* `display: flex` above outranks the UA stylesheet's [hidden] rule, so without
+   this the chip sits over the library whether or not there is anything to say. */
+.soloist-chip[hidden] { display: none; }
 
 .soloist-dot {
   width: 8px;

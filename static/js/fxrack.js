@@ -18,6 +18,16 @@ const panel = document.getElementById("fx-rack");
 const tabsEl = document.getElementById("fxrack-tabs");
 const bodyEl = document.getElementById("fxrack-body");
 const closeBtn = document.getElementById("fxrack-close");
+const collapseBtn = document.getElementById("fxrack-collapse");
+const summaryEl = document.getElementById("fxrack-summary");
+
+// Collapsed is a view state, not an audio state: the effects carry on. It is
+// remembered because someone who wants the neck and the tab to have the room
+// wants that every time, not once.
+const COLLAPSE_KEY = "stemdeck.fxrack.collapsed";
+let collapsed = (() => {
+  try { return localStorage.getItem(COLLAPSE_KEY) === "1"; } catch { return false; }
+})();
 
 const HARMONIES = [
   { semitones: -5, label: "5th ↓" },
@@ -172,13 +182,27 @@ function render() {
     panel.hidden = true;
     selected = null;
     syncChips();
+    announceLayout();
     return;
   }
   if (!names.includes(selected)) selected = names[0];
   panel.hidden = false;
 
+  panel.classList.toggle("collapsed", collapsed);
+  collapseBtn?.setAttribute("aria-expanded", String(!collapsed));
+  collapseBtn?.setAttribute(
+    "title",
+    collapsed ? "Show the rack" : "Collapse the rack — the effects keep playing",
+  );
+  if (summaryEl) summaryEl.textContent = names.map(pretty).join(", ");
+
   renderTabs();
   bodyEl.replaceChildren();
+  if (collapsed) {
+    syncChips();
+    announceLayout();
+    return;
+  }
 
   const info = engine()?.getDouble?.(selected);
   if (!info) return;
@@ -251,6 +275,14 @@ function render() {
   bodyEl.append(chain);
 
   syncChips();
+  announceLayout();
+}
+
+// The bass view shares this column and sizes itself to what is left, so it has
+// to be told when the rack appears, collapses or goes. Its own box never
+// changes, which is why watching for it does not work.
+function announceLayout() {
+  window.dispatchEvent(new CustomEvent("stemdeck:layout"));
 }
 
 // ── the switch on each lane ──────────────────────────────────────────────────
@@ -304,6 +336,12 @@ function mountChips() {
   }
   syncChips();
 }
+
+collapseBtn?.addEventListener("click", () => {
+  collapsed = !collapsed;
+  try { localStorage.setItem(COLLAPSE_KEY, collapsed ? "1" : "0"); } catch { /* not available */ }
+  render();
+});
 
 closeBtn?.addEventListener("click", () => {
   // Closing the rack switches the doubles off; it does not throw the chains

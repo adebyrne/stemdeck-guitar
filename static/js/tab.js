@@ -497,13 +497,73 @@ window.addEventListener("resize", () => { lastKey = ""; draw(); });
 
 const MIN_H = 150;
 const MAX_H = 620;
+// The mixer must not be squeezed out of existence by the two panels below it.
+const MIXER_FLOOR = 96;
+
+/**
+ * The tallest this panel can actually be *right now*.
+ *
+ * The bass view, the FX rack and the mixer share one flex column. Clamping the
+ * drag to a fixed 620px meant that with the rack open the panel could be told
+ * to be taller than the window, and the column simply overflowed: the number
+ * went up, the neck did not, and the bottom of the tab went off the screen.
+ * Asking the column how much room is left makes the drag stop where the screen
+ * does.
+ */
+function availableHeight() {
+  const column = panel?.parentElement;
+  if (!column) return MAX_H;
+  let others = 0;
+  for (const child of column.children) {
+    if (child === panel || child.hidden || !child.offsetParent) continue;
+    // The mixer is the column's flexible child: it takes whatever is left, so
+    // its *current* height is a consequence of this calculation rather than an
+    // input to it. Counting the measured value would feed back -- shrink the
+    // panel, the mixer grows, the sum grows, shrink again. Count the floor it
+    // must keep and nothing else.
+    others += child.classList.contains("daw-content")
+      ? MIXER_FLOOR
+      : child.getBoundingClientRect().height;
+  }
+  return Math.max(MIN_H, Math.round(column.getBoundingClientRect().height - others));
+}
+
 function setHeight(px, persist) {
-  const h = Math.round(Math.max(MIN_H, Math.min(MAX_H, px)));
+  const h = Math.round(Math.max(MIN_H, Math.min(MAX_H, availableHeight(), px)));
   panel?.style.setProperty("--bassview-h", `${h}px`);
   lastKey = "";
   if (persist) storeSet(HEIGHT_KEY, h);
 }
-storeGet(HEIGHT_KEY, null).then((h) => { if (h) setHeight(h, false); });
+
+/**
+ * What the panel is asked to be, before clamping -- the height the user last
+ * chose, not the height it was squeezed to. Without this the panel ratchets:
+ * open the rack once and it never grows back, because the only record of what
+ * it wanted was its own current size.
+ *
+ * Starts at tab.css's own default so a panel that has never been dragged still
+ * has something to grow back to.
+ */
+const DEFAULT_H = 320;
+let wanted = DEFAULT_H;
+storeGet(HEIGHT_KEY, null).then((h) => { if (h) { wanted = h; setHeight(h, false); } });
+
+// The rack opening, collapsing or closing changes how much room there is, and
+// so does the window. Re-apply the height that was actually asked for, so the
+// panel grows back when the room returns rather than staying at whatever it was
+// squeezed to.
+//
+// Driven by an explicit event rather than a ResizeObserver: the column's own
+// box never changes when the rack opens -- only its children rearrange inside
+// it -- so an observer on the column never fires, which is exactly the bug this
+// replaced.
+function reclampHeight() {
+  if (!panel || panel.hidden) return;
+  const target = wanted || DEFAULT_H;
+  setHeight(target, false);
+}
+window.addEventListener("stemdeck:layout", reclampHeight);
+window.addEventListener("resize", reclampHeight);
 
 grip?.addEventListener("pointerdown", (e) => {
   if (!panel) return;
@@ -512,13 +572,14 @@ grip?.addEventListener("pointerdown", (e) => {
   const startH = panel.getBoundingClientRect().height;
   grip.setPointerCapture(e.pointerId);
   panel.classList.add("resizing");
-  const move = (ev) => setHeight(startH + (startY - ev.clientY), false);
+  const move = (ev) => { wanted = startH + (startY - ev.clientY); setHeight(wanted, false); };
   const up = (ev) => {
     grip.releasePointerCapture(e.pointerId);
     panel.classList.remove("resizing");
     grip.removeEventListener("pointermove", move);
     grip.removeEventListener("pointerup", up);
-    setHeight(startH + (startY - ev.clientY), true);
+    wanted = startH + (startY - ev.clientY);
+    setHeight(wanted, true);
   };
   grip.addEventListener("pointermove", move);
   grip.addEventListener("pointerup", up);

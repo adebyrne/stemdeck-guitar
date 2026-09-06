@@ -82,7 +82,13 @@ carry to the double for free.
   against dry), a resonant low-pass filter, and a three-band EQ with a
   sweepable mid.
 - The controls live in one rack at the bottom of the window with a tab per
-  doubled lane, so nothing hides under the fold of the mixer's scroll strip.
+  doubled lane, so nothing hides under the fold of the mixer's scroll strip. Its
+  header carries two separate controls, because they are two different things:
+  **collapse** (▾) shrinks the rack to a strip and the effects keep playing;
+  **close** (×) switches every double off, keeping the chains. It shares the
+  column with the mixer and the bass view, so it is bounded and its body
+  scrolls, and the mixer is guaranteed a strip no matter what is open below
+  it.
 - A chain survives being switched off. The chip is a switch, not a delete: the
   description of the chain (interval, level, every effect and its settings) is
   written down as you build it and replayed when you switch it back on, kept per
