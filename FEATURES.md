@@ -51,6 +51,9 @@ chip on the Guitar lane.
   one note a string, within the reach of one hand and four fingers, barres
   included.
 - `GET /api/jobs/{id}/guitar-tab.json` and `.txt`, with `tuning` and `capo`.
+  `style` is `picked` or `strummed`: strummed finds the strokes first and
+  writes every string that sounds in each, which fast strumming needs and an
+  arpeggio does not want.
   A tuning is one of the presets or six typed notes (`custom:D G D G B D`).
   Only the notes are cached (`stems/guitar-notes.json`), so changing the tuning
   or correcting the beat grid does not transcribe again.

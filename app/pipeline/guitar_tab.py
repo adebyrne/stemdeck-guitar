@@ -28,7 +28,7 @@ from app.pipeline.bass_tab import _beat_of, bar_lines, load_beat_grid
 
 log = logging.getLogger("stemdeck.guitartab")
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 CACHE_NAME = "guitar-notes.json"
 TIMEOUT_SEC = 30 * 60
 
@@ -63,7 +63,9 @@ MIN_NOTE_SEC = 0.045
 # A quiet note this far above a louder one struck with it is that note's
 # overtone, not a finger.
 OVERTONES = (12, 19, 24)
-OVERTONE_RATIO = 0.6
+# Strummed, a string an octave up is usually a finger too, and often quieter.
+OVERTONE_RATIO = {"picked": 0.6, "strummed": 0.4}
+STYLES = tuple(OVERTONE_RATIO)
 
 FINGERS = 4
 # Letting an open string ring under a hand high up the neck costs next to nothing.
@@ -104,7 +106,7 @@ def tuning_for(tuning: str) -> tuple[str, tuple[int, ...]]:
 # ── notes ────────────────────────────────────────────────────────────────────
 
 
-def _transcribe(stem: Path) -> list[list[float]]:
+def _transcribe(stem: Path) -> dict[str, list[list[float]]]:
     from app.pipeline.guitar_worker import ENGINE_MISSING
 
     out = stem.with_name(f".{CACHE_NAME}.part")
@@ -124,15 +126,18 @@ def _transcribe(stem: Path) -> list[list[float]]:
         out.unlink(missing_ok=True)
 
 
-def _cached(cache: Path) -> list[list[float]] | None:
+def _cached(cache: Path) -> dict[str, list[list[float]]] | None:
     try:
         data = json.loads(cache.read_text())
-        return data["notes"] if data["version"] == CACHE_VERSION else None
+        if data["version"] != CACHE_VERSION:
+            return None
+        return {style: data["notes"][style] for style in STYLES}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
-def _notes_for(job_dir: Path, refresh: bool) -> list[list[float]]:
+def _notes_for(job_dir: Path, refresh: bool) -> dict[str, list[list[float]]]:
+    """The notes of the stem in each of STYLES."""
     stem = job_dir / "stems" / "guitar.wav"
     cache = job_dir / "stems" / CACHE_NAME
     if not stem.is_file():
@@ -152,7 +157,7 @@ def _notes_for(job_dir: Path, refresh: bool) -> list[list[float]]:
     return notes
 
 
-def _strums(notes: list[list[float]]) -> list[dict]:
+def _strums(notes: list[list[float]], style: str = "picked") -> list[dict]:
     """Notes struck together, as one event: {"t", "notes"}, lowest pitch first."""
     events: list[dict] = []
     for n in sorted(notes, key=lambda n: n[0]):
@@ -170,7 +175,7 @@ def _strums(notes: list[list[float]]) -> list[dict]:
             n
             for p, n in sorted(by_pitch.items())
             if not any(
-                p - up in by_pitch and n[3] < OVERTONE_RATIO * by_pitch[p - up][3]
+                p - up in by_pitch and n[3] < OVERTONE_RATIO[style] * by_pitch[p - up][3]
                 for up in OVERTONES
             )
         ]
@@ -346,6 +351,7 @@ def arrange(
     *,
     tuning: str = "standard",
     capo: int = 0,
+    style: str = "picked",
 ) -> dict:
     """Detected notes -> the payload bass_tab() answers with, plus what the
     guitar view needs (tuning choices, and how many notes did not fit)."""
@@ -354,7 +360,7 @@ def arrange(
     frets = MAX_FRET - capo
     top = strings[-1] + frets
     fits = [n for n in raw if strings[0] <= n[2] <= top]
-    placed, dropped = finger(_strums(fits), strings, frets)
+    placed, dropped = finger(_strums(fits, style), strings, frets)
 
     notes: list[dict] = []
     # A string stops ringing when it is played again.
@@ -389,6 +395,7 @@ def arrange(
         "tuningId": tuning,
         "tunings": [{"id": k, "name": v[0]} for k, v in TUNINGS.items()],
         "capo": capo,
+        "style": style,
         "maxCapo": MAX_CAPO,
         "maxFret": frets,
         "tooLow": sum(1 for n in raw if n[2] < strings[0]),
@@ -400,13 +407,18 @@ def arrange(
 
 
 def guitar_tab(
-    job_dir: Path, *, refresh: bool = False, tuning: str = "standard", capo: int = 0
+    job_dir: Path,
+    *,
+    refresh: bool = False,
+    tuning: str = "standard",
+    capo: int = 0,
+    style: str = "picked",
 ) -> dict:
     """The guitar part of a job as tab, from cached notes when there are some."""
     import soundfile as sf
 
-    raw = _notes_for(job_dir, refresh)
+    raw = _notes_for(job_dir, refresh)[style]
     beats, bars = load_beat_grid(job_dir)
-    data = arrange(raw, beats, bar_lines(beats, bars), tuning=tuning, capo=capo)
+    data = arrange(raw, beats, bar_lines(beats, bars), tuning=tuning, capo=capo, style=style)
     data["duration"] = round(sf.info(str(job_dir / "stems" / "guitar.wav")).duration, 3)
     return data

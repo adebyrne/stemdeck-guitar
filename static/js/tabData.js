@@ -29,10 +29,11 @@ export function setInstrument(name) {
 /** What identifies the transcription being shown for a job. */
 export const keyOf = (jobId, name = instrument) => (jobId ? `${name}|${jobId}` : null);
 
-// The guitar's tuning and capo, per song: they belong to the recording.
+// The guitar's tuning, capo and playing style, per song: they belong to the
+// recording.
 const OPTIONS_KEY = "stemdeck.guitartab.options";
 const OPTIONS_KEPT = 300;
-const DEFAULT_OPTIONS = { tuning: "standard", capo: 0 };
+const DEFAULT_OPTIONS = { tuning: "standard", capo: 0, style: "picked" };
 let options = {};
 const optionsRead = storeGet(OPTIONS_KEY, {}).then((v) => { options = { ...v, ...options }; });
 

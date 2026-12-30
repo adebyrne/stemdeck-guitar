@@ -160,7 +160,11 @@ def test_notes_are_transcribed_once_and_reused(tmp_path: Path, monkeypatch):
     stems.mkdir()
     (stems / "guitar.wav").write_bytes(b"x")
     calls = []
-    monkeypatch.setattr(guitar_tab, "_transcribe", lambda p: calls.append(p) or _line(40, 43))
+    monkeypatch.setattr(
+        guitar_tab,
+        "_transcribe",
+        lambda p: calls.append(p) or {"picked": _line(40, 43), "strummed": []},
+    )
     first = guitar_tab._notes_for(tmp_path, False)
     assert guitar_tab._notes_for(tmp_path, False) == json.loads(json.dumps(first))
     assert len(calls) == 1
@@ -195,3 +199,30 @@ def test_the_engine_hears_a_chord_and_a_line(tmp_path: Path):
     heard = {(round(n["t"] * 2) / 2, n["midi"]) for n in data["notes"]}
     assert len(heard & set(played)) >= len(played) - 1, heard
     assert data["duration"] == pytest.approx(4.0)
+
+
+def test_fast_strumming_is_heard_stroke_by_stroke(tmp_path: Path):
+    """Runs the model, on sixteenths at 105 BPM over a chord left ringing."""
+    pytest.importorskip("onnxruntime")
+    import numpy as np
+    import soundfile as sf
+
+    rate = 22050
+    audio = np.zeros(rate * 5)
+    step = 60 / 105 / 4
+    strokes = [0.4 + i * step for i in range(24)]
+    for i, start in enumerate(strokes):
+        for k, pitch in enumerate((43, 50, 55, 59, 62)):
+            t = np.arange(int(rate * step)) / rate
+            hz = 440 * 2 ** ((pitch + (5 if i >= 12 else 0) - 69) / 12)
+            tone = sum(np.sin(2 * np.pi * h * hz * t) / h**1.5 for h in range(1, 7))
+            at = int((start + k * 0.004) * rate)
+            audio[at : at + len(t)] += tone * np.exp(-2 * t) * np.minimum(1, t * 300)
+    (tmp_path / "stems").mkdir()
+    sf.write(tmp_path / "stems" / "guitar.wav", audio / np.abs(audio).max() * 0.7, rate)
+
+    data = guitar_tab.guitar_tab(tmp_path, tuning="openg", style="strummed")
+    heard = sorted({n["t"] for n in data["notes"]})
+    found = sum(any(abs(h - s) < 0.05 for h in heard) for s in strokes)
+    assert found >= 21, heard
+    assert len(data["notes"]) >= 3 * found

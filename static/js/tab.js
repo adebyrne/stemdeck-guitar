@@ -22,6 +22,7 @@ const titleEl = panel?.querySelector(".bassview-title");
 const guitarOnly = document.getElementById("tab-guitar-options");
 const tuningSel = document.getElementById("tab-tuning");
 const customInput = document.getElementById("tab-tuning-custom");
+const styleSel = document.getElementById("tab-style");
 const capoSel = document.getElementById("tab-capo");
 // The toggles live on the Bass and Guitar lanes in the mixer, not in the
 // chrome: a tab belongs to its stem, so its switch belongs on that stem's row.
@@ -169,6 +170,7 @@ function syncOptions() {
     customInput.value = custom ? now.tuning.slice(CUSTOM.length) : "";
   }
   capoSel.value = String(now.capo);
+  if (styleSel) styleSel.value = now.style;
 }
 
 function retune(change) {
@@ -196,6 +198,7 @@ customInput?.addEventListener("keydown", (e) => {
   e.stopPropagation();   // the studio's shortcuts are single letters
   if (e.key === "Enter") customInput.blur();
 });
+styleSel?.addEventListener("change", () => retune({ style: styleSel.value }));
 capoSel?.addEventListener("change", () => retune({ capo: Number(capoSel.value) }));
 
 async function ensurePeaks(jobId) {

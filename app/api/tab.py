@@ -17,6 +17,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -105,7 +106,7 @@ def _text_response(job_id: str, data: dict, instrument: str) -> PlainTextRespons
     )
 
 
-async def _guitar_tab_for(job_id: str, refresh: bool, tuning: str, capo: int) -> dict:
+async def _guitar_tab_for(job_id: str, refresh: bool, tuning: str, capo: int, style: str) -> dict:
     job_dir = _job_dir(job_id)
     try:
         tuning_for(tuning)
@@ -113,7 +114,7 @@ async def _guitar_tab_for(job_id: str, refresh: bool, tuning: str, capo: int) ->
         raise HTTPException(status_code=422, detail=str(exc)) from None
     try:
         return await asyncio.to_thread(
-            guitar_tab, job_dir, refresh=refresh, tuning=tuning, capo=capo
+            guitar_tab, job_dir, refresh=refresh, tuning=tuning, capo=capo, style=style
         )
     except FileNotFoundError:
         raise HTTPException(
@@ -137,12 +138,13 @@ async def get_guitar_tab_json(
     refresh: bool = Query(default=False, description="Re-run the transcription"),
     tuning: str = Query(default="standard", max_length=40),
     capo: int = Query(default=0, ge=0, le=MAX_CAPO),
+    style: Literal["picked", "strummed"] = Query(default="picked"),
 ):
     """The guitar part in the same shape as the bass's, chords and all.
 
     Not cached by the browser: the bars follow the beat grid, which the user
     can correct, and working the fingering out again is cheap."""
-    data = await _guitar_tab_for(job_id, refresh, tuning, capo)
+    data = await _guitar_tab_for(job_id, refresh, tuning, capo, style)
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
@@ -151,9 +153,12 @@ async def get_guitar_tab_text(
     job_id: str,
     tuning: str = Query(default="standard", max_length=40),
     capo: int = Query(default=0, ge=0, le=MAX_CAPO),
+    style: Literal["picked", "strummed"] = Query(default="picked"),
 ):
     """The guitar part as plain ASCII tab."""
-    return _text_response(job_id, await _guitar_tab_for(job_id, False, tuning, capo), "guitar")
+    return _text_response(
+        job_id, await _guitar_tab_for(job_id, False, tuning, capo, style), "guitar"
+    )
 
 
 @router.get("/{job_id}/logic-export.zip", response_model=None)
