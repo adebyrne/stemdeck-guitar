@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import threading
+from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
 
@@ -65,6 +66,8 @@ OVERTONES = (12, 19, 24)
 OVERTONE_RATIO = 0.6
 
 FINGERS = 4
+# Letting an open string ring under a hand high up the neck costs next to nothing.
+OPEN_UP_THE_NECK = 0.05
 
 _lock = threading.Lock()
 
@@ -195,48 +198,59 @@ def _fingers(shape: Shape) -> int:
         return 0
     low = min(f for _, f in fretted)
     barre = [s for s, f in fretted if f == low]
-    if any(f == 0 and barre[0] < s < barre[-1] for s, f in shape):
+    if any(f == 0 and min(barre) < s < max(barre) for s, f in shape):
         return len(fretted)
     return len(fretted) - len(barre) + 1
 
 
-def _shapes(pitches: list[int], strings: list[int], frets: int) -> list[Shape]:
-    """Every way one hand can hold `pitches` (rising), one to a string."""
+@lru_cache(maxsize=4096)
+def _shapes(pitches: tuple[int, ...], strings: tuple[int, ...], frets: int) -> tuple[Shape, ...]:
+    """Every way one hand can hold `pitches` (rising), one to a string.
+
+    Fretted notes go up the strings as they go up in pitch. An open string can
+    be out of that order: letting one ring above or below a note fretted high up
+    the neck is what open tunings are for.
+    """
     out: list[Shape] = []
 
-    def place(i: int, first: int, shape: Shape, low: int, high: int) -> None:
+    def crossed(shape: Shape, s: int) -> bool:
+        return any(f and t > s for t, f in shape)
+
+    def place(i: int, shape: Shape, used: int, low: int, high: int) -> None:
         if i == len(pitches):
             if high == 0 or (high - low <= _reach(low) and _fingers(shape) <= FINGERS):
                 out.append(shape)
             return
-        for s in range(first, len(strings) - (len(pitches) - i) + 1):
-            fret = pitches[i] - strings[s]
-            if not 0 <= fret <= frets:
+        for s, opened in enumerate(strings):
+            fret = pitches[i] - opened
+            if used >> s & 1 or not 0 <= fret <= frets:
+                continue
+            if fret and crossed(shape, s):
                 continue
             lo, hi = (min(low, fret), max(high, fret)) if fret else (low, high)
             if hi and hi - lo > 4:
                 continue
-            place(i + 1, s + 1, (*shape, (s, fret)), lo, hi)
+            place(i + 1, (*shape, (s, fret)), used | 1 << s, lo, hi)
 
-    place(0, 0, (), 99, 0)
-    return out
+    place(0, (), 0, 99, 0)
+    return tuple(out)
 
 
-def _playable(notes: list, strings: list[int], frets: int) -> tuple[list, list[Shape]]:
+def _playable(notes: list, strings: list[int], frets: int) -> tuple[list, tuple[Shape, ...]]:
     """The notes of a chord one hand can hold. The quietest go first, the bass
     note last."""
     notes = list(notes)
     while notes:
         if len(notes) <= len(strings):
-            shapes = _shapes([n[2] for n in notes], strings, frets)
+            shapes = _shapes(tuple(n[2] for n in notes), tuple(strings), frets)
             if shapes:
                 return notes, shapes
         quiet = min(range(1, len(notes)), key=lambda i: notes[i][3]) if len(notes) > 1 else 0
         notes.pop(quiet)
-    return [], []
+    return [], ()
 
 
-def _states(shapes: list[Shape]) -> list[tuple[Shape, int | None, float]]:
+def _states(shapes: tuple[Shape, ...]) -> list[tuple[Shape, int | None, float]]:
     """(shape, where the hand is, its own cost) for each place the hand can be."""
     out: list[tuple[Shape, int | None, float]] = []
     for shape in shapes:
@@ -249,7 +263,13 @@ def _states(shapes: list[Shape]) -> list[tuple[Shape, int | None, float]]:
         still = 0.25 * (high - low) + 0.15 * _fingers(shape)
         for pos in range(max(1, high - 4), low + 1):
             if high - pos <= _reach(pos):
-                out.append((shape, pos, still + 0.08 * pos + (0.6 * opens if pos > 5 else 0.0)))
+                out.append(
+                    (
+                        shape,
+                        pos,
+                        still + 0.08 * pos + (OPEN_UP_THE_NECK * opens if pos > 5 else 0.0),
+                    )
+                )
     return out
 
 

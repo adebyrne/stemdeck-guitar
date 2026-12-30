@@ -123,6 +123,23 @@ def test_an_open_tuning_plays_its_chord_on_open_strings():
     assert "Custom (D G D G B D)" in data["label"]
 
 
+def test_open_strings_ring_around_a_note_fretted_up_the_neck():
+    # Open D: the ninth fret of the third string under two open ones, so the
+    # fretted note is the highest sounding though its string is not.
+    strings = list(reversed(guitar_tab.TUNINGS["opend"][1]))
+    chord = _chord(*sorted((strings[2], strings[3] + 9, strings[4], strings[5])))
+    placed, dropped = guitar_tab.finger(guitar_tab._strums(chord), strings, 22)
+    assert dropped == 0
+    assert dict(placed[0]["shape"]) == {2: 0, 3: 9, 4: 0, 5: 0}
+
+
+def test_fretted_notes_never_cross():
+    for shape in guitar_tab._shapes((52, 57, 64), tuple(STANDARD), 22):
+        frets = [f for _, f in sorted(shape)]
+        sounding = [STANDARD[s] + f for (s, _), f in zip(sorted(shape), frets, strict=True) if f]
+        assert sounding == sorted(sounding)
+
+
 def test_a_string_stops_ringing_when_it_is_played_again():
     data = guitar_tab.arrange([[0.0, 3.0, 40, 0.8], [1.0, 2.0, 41, 0.8]], [], [])
     assert data["notes"][0]["d"] == pytest.approx(1.0)
