@@ -161,9 +161,22 @@ def is_spotify_url(raw: str) -> bool:
 
 
 def _get_json(url: str, *, headers: dict | None = None, data: bytes | None = None) -> dict:
+    """GET/POST JSON from one of Spotify's own endpoints.
+
+    The URL is always built here from a module constant plus, at most, a
+    22-character catalogue id, so it can never carry a scheme urlopen should
+    not follow. The check below enforces that rather than asserting it: a
+    future caller that passes something else fails here instead of opening a
+    file:// or custom-scheme URL.
+    """
+    if not url.startswith(
+        ("https://api.spotify.com/", "https://accounts.spotify.com/", "https://open.spotify.com/")
+    ):
+        raise SpotifyLookupFailed("refusing to fetch a non-Spotify URL")
     req = urllib.request.Request(url, data=data, headers=headers or {})
     req.add_header("Accept", "application/json")
-    with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:  # noqa: S310 - fixed hosts
+    # The suppressions must sit on this line: bandit reads `# nosec` only there.
+    with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:  # noqa: S310 # nosec B310
         body = resp.read(1 << 20)
     return json.loads(body.decode("utf-8", "replace"))
 
