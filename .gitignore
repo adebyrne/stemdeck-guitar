@@ -89,3 +89,7 @@ Thumbs.db
 
 # Imported design references (kept local, not shipped)
 design/
+
+# Stray build output that lives in this folder but belongs to another project.
+# Ignored so `git add -A` cannot sweep it into the repo a second time.
+klipfirmware.bin
