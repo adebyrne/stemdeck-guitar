@@ -28,6 +28,42 @@
 
 <br>
 
+> ## 🎸 This is the bass player's fork
+>
+> This is [StemDeck](https://github.com/stemdeckapp/stemdeck) with some extra things for bass
+> players, by [@mb43](https://github.com/mb43). Everything upstream does, it still does — the rest
+> of this README is upstream's and all of it still applies.
+>
+> **What's added**
+>
+> - **Bass tab, in real time.** The bass stem is transcribed to tablature that scrolls with the
+>   audio, with a fretboard beside it lighting up the notes as they are played. Export it as text.
+> - **Export to Logic.** One zip: a multi-track MIDI file with a sensible instrument per stem, the
+>   stems themselves, and the tab. Drag it in and the tempo map already lines up.
+> - **Duplicate a stem and put effects on the copy** — harmonies in 3rds and 5ths, chorus, delay,
+>   reverb, EQ, growl, filter. Export the mix with the effects or without them.
+> - **Paste a Spotify link** into the import bar: it reads which song you mean and finds that
+>   recording from a source it can actually separate.
+>
+> The full list, and what is still on the pile: **[FEATURES.md](FEATURES.md)**.
+>
+> ### Getting it going
+>
+> macOS or Linux, Python 3.12 or newer:
+>
+> ```sh
+> git clone https://github.com/mb43/stemdeck-bass.git && cd stemdeck-bass
+> ./run.sh setup     # installs ffmpeg and uv, then the Python side
+> ./run.sh start
+> ```
+>
+> Open <http://localhost:8000>, drop a song on the bar at the top, and wait — the first run also
+> downloads the separation model, so it takes a few minutes longer than later ones. When it has
+> finished, click **TAB** under the Bass track to bring up the neck and the tablature.
+>
+> `./run.sh stop`, `restart` and `status` do what you would expect. On Windows, follow upstream's
+> PowerShell instructions further down; they work here unchanged.
+
 Drop in an MP3, WAV, FLAC, OGG/Opus, MP4, or M4A file, or paste a YouTube URL, and StemDeck splits the audio into up to six stems (vocals, drums, bass, guitar, piano, other). Play them back in a DAW-style multitrack mixer: mute, solo, balance levels, zoom the waveform, loop a region, and export individual stems or a custom mix. Everything runs locally on your own machine.
 
 > **What is this?** StemDeck is a stem separation tool, not a downloader. Its main job is processing audio you already own: drag an MP3, WAV, FLAC, OGG, or M4A onto the import bar and go. YouTube support is a convenience for content you have the right to process. StemDeck does not store, cache, or redistribute any downloaded content. Everything happens locally and nothing leaves your machine.
