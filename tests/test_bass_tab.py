@@ -100,6 +100,18 @@ def test_ascii_tab_bars_the_line_and_keeps_every_cell_two_characters():
     assert staff[3].startswith("E|0-")
 
 
+def test_a_downbeat_heard_early_is_printed_in_the_bar_it_starts():
+    data = {
+        "duration": 4.0,
+        "bars": [{"t": 0.0, "beat": 0, "beats": 4}, {"t": 2.0, "beat": 4, "beats": 4}],
+        "notes": [{"t": 1.99, "d": 0.4, "midi": 31, "string": 3, "fret": 3}],
+    }
+    staff = [ln for ln in bass_tab.tab_text(data).split("\n") if ln.startswith("E|")]
+    first, second = staff[0].split("|")[1:3]
+    assert set(first) == {"-"}
+    assert second.startswith("3-")
+
+
 def test_a_stem_with_no_bass_line_says_so_rather_than_printing_empty_staves():
     text = bass_tab.tab_text({"notes": [], "bars": []}, title="Silence")
     assert "no bass line detected" in text

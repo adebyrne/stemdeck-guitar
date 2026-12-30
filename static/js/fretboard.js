@@ -19,11 +19,12 @@ const readout = document.getElementById("fretboard-readout");
 const prompt = document.getElementById("fretboard-prompt");
 const promptBtn = document.getElementById("fretboard-load");
 
-// Left to right on the diagram. tab.js indexes strings from the G side (index
-// 0 = G, as tab is written), so the two orders are mirror images: index 3 (E)
-// is the leftmost column here.
-const STRING_NAMES = ["E", "A", "D", "G"];
-const OPEN_MIDI = [28, 33, 38, 43];
+// Left to right on the diagram. The notes index strings from the highest (0 =
+// the G of a bass, as tab is written), so the two orders are mirror images: the
+// low E is the leftmost column here. The names come with the transcription;
+// these stand in until there is one.
+const DEFAULT_NAMES = { bass: ["E", "A", "D", "G"], guitar: ["E", "A", "D", "G", "B", "e"] };
+const stringNames = () => (data?.tuning ? [...data.tuning].reverse() : DEFAULT_NAMES[tabData.getInstrument()]);
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const SINGLE_DOTS = [3, 5, 7, 9, 15, 17, 19, 21];
 const DOUBLE_DOTS = [12, 24];
@@ -39,7 +40,7 @@ const RING_DECAY = 0.22;
 const RING_AMPLITUDE = 3.6;
 
 let data = null;
-let jobId = null;
+let shown = null;     // which job's which instrument: tabData.keyOf
 let cursor = null;
 let frets = 12;
 let raf = null;
@@ -96,8 +97,8 @@ const PALETTE = {
 };
 
 const noteName = (midi) => `${NOTE_NAMES[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`;
-// tab.js counts strings from G; the diagram counts from E.
-const column = (tabString) => 3 - tabString;
+// The tab counts strings from the highest; the diagram counts from the lowest.
+const column = (tabString) => stringNames().length - 1 - tabString;
 
 function currentTime() {
   const src = state.audioEngine ?? state.multitrack;
@@ -113,29 +114,35 @@ function adopt(payload) {
   // Size the neck to the song, once, rather than per frame: a range that
   // rescales mid-phrase makes the same note appear to move.
   const highest = (payload?.notes || []).reduce((m, n) => Math.max(m, n.fret), 0);
-  frets = Math.max(7, Math.min(20, highest + 1));
+  frets = Math.max(7, Math.min(tabData.getInstrument() === "guitar" ? 22 : 20, highest + 1));
+  ringing.clear();
   showPrompt(false);
   dirty = true;
   draw();
 }
 
+const working = () => `Transcribing the ${tabData.getInstrument()} stem — about a minute, once per track…`;
+
 function showPrompt(on, text) {
   if (!prompt) return;
+  if (promptBtn) promptBtn.textContent = `Transcribe the ${tabData.getInstrument()}`;
   prompt.hidden = !on;
   if (text) prompt.querySelector(".fretboard-prompt-text").textContent = text;
 }
 
 function sync() {
   const id = state.currentJobId;
-  if (id === jobId) return;
-  jobId = id;
+  const key = tabData.keyOf(id);
+  if (key === shown) return;
+  shown = key;
+  ringing.clear();
   data = null;
   cursor = null;
   if (readout) readout.textContent = "";
   const have = tabData.peek(id);
   if (have) adopt(have);
   else {
-    showPrompt(true, tabData.isLoading(id) ? "Transcribing…" : "Show this bass line on the neck");
+    showPrompt(true, tabData.isLoading(id) ? "Transcribing…" : `Show this ${tabData.getInstrument()} line on the neck`);
     draw();
   }
 }
@@ -143,7 +150,7 @@ function sync() {
 promptBtn?.addEventListener("click", async () => {
   const id = state.currentJobId;
   if (!id) return;
-  showPrompt(true, "Transcribing the bass stem — about a minute, once per track…");
+  showPrompt(true, working());
   try {
     await tabData.load(id);
   } catch (err) {
@@ -151,14 +158,14 @@ promptBtn?.addEventListener("click", async () => {
   }
 });
 
-tabData.subscribe(({ jobId: id, status, data: payload }) => {
-  if (id !== state.currentJobId) return;
+tabData.subscribe(({ jobId: id, instrument, status, data: payload }) => {
+  if (id !== state.currentJobId || instrument !== tabData.getInstrument()) return;
   if (status === "ready") adopt(payload);
-  else if (status === "loading") showPrompt(true, "Transcribing the bass stem — about a minute, once per track…");
+  else if (status === "loading") showPrompt(true, working());
 });
 
 window.addEventListener("stemdeck:job-loaded", () => {
-  jobId = null;
+  shown = null;
   sync();
 });
 
@@ -184,7 +191,7 @@ function geometry(w, h) {
   // from the board left the E and the G floating in the middle of the wood,
   // which is not what a neck looks like -- the low E sits at the edge and your
   // thumb knows it.
-  const colW = (right - left) / 3;
+  const colW = (right - left) / (stringNames().length - 1);
   const EDGE = 5;                  // the sliver of fingerboard outside them
   const nutH = 5;
   return {
@@ -230,6 +237,8 @@ function draw() {
   const lw = turned ? h : w;
   const lh = turned ? w : h;
   const g = geometry(lw, lh);
+  const names = stringNames();
+  const count = names.length;
 
   ctx.save();
   ctx.scale(dpr, dpr);
@@ -252,7 +261,7 @@ function draw() {
   for (let f = 1; f <= frets; f++) {
     const cy = g.y(f);
     if (DOUBLE_DOTS.includes(f)) {
-      for (const c of [0.5, 2.5]) {
+      for (const c of [0.5, count - 1.5]) {
         ctx.beginPath();
         ctx.arc(g.x(c), cy, 4.5, 0, Math.PI * 2);
         ctx.fill();
@@ -285,8 +294,8 @@ function draw() {
     }
   }
 
-  const { current, upcoming } = cursor ? cursor(t) : { current: null, upcoming: [] };
-  if (current) ringing.set(column(current.string), { attack: current.t, fret: current.fret });
+  const { sounding, upcoming } = cursor ? cursor(t) : { sounding: [], upcoming: [] };
+  for (const n of sounding) ringing.set(column(n.string), { attack: n.t, fret: n.fret });
   for (const [col, ring] of ringing) {
     const age = t - ring.attack;
     if (age < 0 || age > RING_SEC) ringing.delete(col);
@@ -294,8 +303,8 @@ function draw() {
 
   // Strings, thickest on the left. Drawn before the nut so the nut can sit on
   // top of them and the slots can be cut back in over it.
-  const gauge = (c) => 4.4 - c * 0.75;
-  for (let c = 0; c < 4; c++) {
+  const gauge = (c) => (count === 4 ? 4.4 - c * 0.75 : Math.max(0.9, 3.6 - c * 0.5));
+  for (let c = 0; c < count; c++) {
     const x = Math.round(g.x(c)) + 0.5;
     ctx.strokeStyle = PALETTE.string;
     ctx.lineWidth = gauge(c);
@@ -320,7 +329,7 @@ function draw() {
 
   // Each string carries on a fraction past the nut and sits in its own slot.
   ctx.textAlign = "center";
-  for (let c = 0; c < 4; c++) {
+  for (let c = 0; c < count; c++) {
     const x = Math.round(g.x(c)) + 0.5;
     const width = gauge(c);
     ctx.strokeStyle = PALETTE.string;
@@ -345,25 +354,28 @@ function draw() {
 
     ctx.fillStyle = PALETTE.dim;
     ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillText(STRING_NAMES[c], x, 7);
+    ctx.fillText(names[c], x, 7);
   }
 
   // What is coming, faintest first, so the eye reads the order.
-  upcoming.forEach((n, i) => {
+  upcoming.forEach((n) => {
     const wait = n.t - t;
     if (wait > LOOKAHEAD_SEC) return;
-    const alpha = Math.max(0.12, (1 - i * 0.28) * (1 - wait / LOOKAHEAD_SEC) * 0.55);
+    const alpha = Math.max(0.12, (1 - n.ahead * 0.28) * (1 - wait / LOOKAHEAD_SEC) * 0.55);
     marker(ctx, g, n, { fill: false, alpha });
   });
 
-  if (current) marker(ctx, g, current, { fill: true, alpha: 1 });
+  for (const n of sounding) marker(ctx, g, n, { fill: true, alpha: 1 });
 
   ctx.restore();
 
   if (readout && data) {
-    readout.textContent = current
-      ? `${noteName(current.midi)} · ${STRING_NAMES[column(current.string)]} string · ${current.fret === 0 ? "open" : "fret " + current.fret}`
-      : "";
+    const [only] = sounding;
+    readout.textContent = sounding.length > 1
+      ? [...sounding].sort((a, b) => a.midi - b.midi).map((n) => noteName(n.midi)).join(" ")
+      : only
+        ? `${noteName(only.midi)} · ${names[column(only.string)]} string · ${only.fret === 0 ? "open" : "fret " + only.fret}`
+        : "";
   }
 }
 
@@ -395,7 +407,9 @@ function pluck(ctx, g, x, age, fret, col) {
 function marker(ctx, g, note, { fill, alpha }) {
   const x = g.x(column(note.string));
   const y = g.y(note.fret);
-  const r = Math.min(13, g.colW * 0.42, g.rowH * 0.42);
+  // Never under a readable size: a part that reaches the 15th fret makes the
+  // rows shorter than the dot, and a dot over a fretwire still reads.
+  const r = Math.max(8, Math.min(13, g.colW * 0.42, g.rowH * 0.42));
 
   ctx.save();
   ctx.globalAlpha = alpha;

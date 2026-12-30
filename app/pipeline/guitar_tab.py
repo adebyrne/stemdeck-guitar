@@ -1,0 +1,358 @@
+"""Guitar-stem transcription: audio -> notes -> tablature.
+
+The bass line's sibling (app.pipeline.bass_tab), and it answers in the same
+shape so the same view draws both. Two things differ, because a guitar plays
+chords:
+
+- the notes come from a polyphonic model (app.pipeline.guitar_worker), not pYIN;
+- the fingering solver places whole chords, one note a string, within the reach
+  of one hand.
+
+Only the notes are cached. The fingering is quick, and depends on the tuning
+and the capo, and the bars on a beat grid the user may have corrected since.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import sys
+import threading
+from itertools import pairwise
+from pathlib import Path
+
+from app.pipeline.bass_tab import _beat_of, bar_lines, load_beat_grid
+
+log = logging.getLogger("stemdeck.guitartab")
+
+CACHE_VERSION = 1
+CACHE_NAME = "guitar-notes.json"
+TIMEOUT_SEC = 30 * 60
+
+MAX_FRET = 22
+MAX_CAPO = 9
+
+# id: (name, open strings as MIDI pitches, highest string first like the bass's)
+TUNINGS: dict[str, tuple[str, tuple[int, ...]]] = {
+    "standard": ("Standard (E A D G B E)", (64, 59, 55, 50, 45, 40)),
+    "eb": ("Half step down (Eb)", (63, 58, 54, 49, 44, 39)),
+    "d": ("Whole step down (D)", (62, 57, 53, 48, 43, 38)),
+    "dropd": ("Drop D (D A D G B E)", (64, 59, 55, 50, 45, 38)),
+    "dropcs": ("Drop C# (C# G# C# F# A# D#)", (63, 58, 54, 49, 44, 37)),
+    "dropc": ("Drop C (C G C F A D)", (62, 57, 53, 48, 43, 36)),
+    "dadgad": ("DADGAD", (62, 57, 55, 50, 45, 38)),
+    "openg": ("Open G (D G D G B D)", (62, 59, 55, 50, 43, 38)),
+    "opend": ("Open D (D A D F# A D)", (62, 57, 54, 50, 45, 38)),
+    "seven": ("7-string (B E A D G B E)", (64, 59, 55, 50, 45, 40, 35)),
+}
+
+# Onsets this close together are one strum.
+STRUM_SEC = 0.05
+MIN_NOTE_SEC = 0.045
+# A quiet note this far above a louder one struck with it is that note's
+# overtone, not a finger.
+OVERTONES = (12, 19, 24)
+OVERTONE_RATIO = 0.6
+
+FINGERS = 4
+
+_lock = threading.Lock()
+
+
+class EngineUnavailable(RuntimeError):
+    """The note engine cannot run on this machine."""
+
+
+# ── notes ────────────────────────────────────────────────────────────────────
+
+
+def _transcribe(stem: Path) -> list[list[float]]:
+    from app.pipeline.guitar_worker import ENGINE_MISSING
+
+    out = stem.with_name(f".{CACHE_NAME}.part")
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "app.pipeline.guitar_worker", str(stem), str(out)],
+            capture_output=True,
+            timeout=TIMEOUT_SEC,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        if proc.returncode == ENGINE_MISSING:
+            raise EngineUnavailable(proc.stderr.decode("utf-8", "replace")[-300:])
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.decode("utf-8", "replace")[-2000:])
+        return json.loads(out.read_text())
+    finally:
+        out.unlink(missing_ok=True)
+
+
+def _cached(cache: Path) -> list[list[float]] | None:
+    try:
+        data = json.loads(cache.read_text())
+        return data["notes"] if data["version"] == CACHE_VERSION else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _notes_for(job_dir: Path, refresh: bool) -> list[list[float]]:
+    stem = job_dir / "stems" / "guitar.wav"
+    cache = job_dir / "stems" / CACHE_NAME
+    if not stem.is_file():
+        raise FileNotFoundError(stem)
+    notes = None if refresh else _cached(cache)
+    if notes is not None:
+        return notes
+    # One at a time: a second request for the same song finds the cache.
+    with _lock:
+        notes = None if refresh else _cached(cache)
+        if notes is None:
+            notes = _transcribe(stem)
+            try:
+                cache.write_text(json.dumps({"version": CACHE_VERSION, "notes": notes}))
+            except OSError as exc:  # a read-only library is not a reason to fail
+                log.warning("guitar-tab: could not cache %s (%s)", cache, exc)
+    return notes
+
+
+def _strums(notes: list[list[float]]) -> list[dict]:
+    """Notes struck together, as one event: {"t", "notes"}, lowest pitch first."""
+    events: list[dict] = []
+    for n in sorted(notes, key=lambda n: n[0]):
+        if n[1] - n[0] < MIN_NOTE_SEC:
+            continue
+        if not events or n[0] - events[-1]["t"] > STRUM_SEC:
+            events.append({"t": n[0], "notes": []})
+        events[-1]["notes"].append(n)
+    for ev in events:
+        by_pitch: dict[int, list[float]] = {}
+        for n in ev["notes"]:
+            if n[2] not in by_pitch or n[3] > by_pitch[n[2]][3]:
+                by_pitch[n[2]] = n
+        ev["notes"] = [
+            n
+            for p, n in sorted(by_pitch.items())
+            if not any(
+                p - up in by_pitch and n[3] < OVERTONE_RATIO * by_pitch[p - up][3]
+                for up in OVERTONES
+            )
+        ]
+    return events
+
+
+# ── fingering ────────────────────────────────────────────────────────────────
+#
+# Strings are counted from the lowest here (a chord is built from its bass note
+# up) and turned round on the way out. A shape is ((string, fret), ...).
+
+Shape = tuple[tuple[int, int], ...]
+
+
+def _reach(pos: int) -> int:
+    """Frets past the first finger the hand covers: the frets narrow up the neck."""
+    return 4 if pos >= 7 else 3
+
+
+def _fingers(shape: Shape) -> int:
+    """Fingers a shape takes. Its lowest fret is one barre, unless an open
+    string has to ring in the middle of it."""
+    fretted = [s for s in shape if s[1]]
+    if not fretted:
+        return 0
+    low = min(f for _, f in fretted)
+    barre = [s for s, f in fretted if f == low]
+    if any(f == 0 and barre[0] < s < barre[-1] for s, f in shape):
+        return len(fretted)
+    return len(fretted) - len(barre) + 1
+
+
+def _shapes(pitches: list[int], strings: list[int], frets: int) -> list[Shape]:
+    """Every way one hand can hold `pitches` (rising), one to a string."""
+    out: list[Shape] = []
+
+    def place(i: int, first: int, shape: Shape, low: int, high: int) -> None:
+        if i == len(pitches):
+            if high == 0 or (high - low <= _reach(low) and _fingers(shape) <= FINGERS):
+                out.append(shape)
+            return
+        for s in range(first, len(strings) - (len(pitches) - i) + 1):
+            fret = pitches[i] - strings[s]
+            if not 0 <= fret <= frets:
+                continue
+            lo, hi = (min(low, fret), max(high, fret)) if fret else (low, high)
+            if hi and hi - lo > 4:
+                continue
+            place(i + 1, s + 1, (*shape, (s, fret)), lo, hi)
+
+    place(0, 0, (), 99, 0)
+    return out
+
+
+def _playable(notes: list, strings: list[int], frets: int) -> tuple[list, list[Shape]]:
+    """The notes of a chord one hand can hold. The quietest go first, the bass
+    note last."""
+    notes = list(notes)
+    while notes:
+        if len(notes) <= len(strings):
+            shapes = _shapes([n[2] for n in notes], strings, frets)
+            if shapes:
+                return notes, shapes
+        quiet = min(range(1, len(notes)), key=lambda i: notes[i][3]) if len(notes) > 1 else 0
+        notes.pop(quiet)
+    return [], []
+
+
+def _states(shapes: list[Shape]) -> list[tuple[Shape, int | None, float]]:
+    """(shape, where the hand is, its own cost) for each place the hand can be."""
+    out: list[tuple[Shape, int | None, float]] = []
+    for shape in shapes:
+        fretted = [f for _, f in shape if f]
+        if not fretted:
+            out.append((shape, None, 0.0))
+            continue
+        low, high = min(fretted), max(fretted)
+        opens = len(shape) - len(fretted)
+        still = 0.25 * (high - low) + 0.15 * _fingers(shape)
+        for pos in range(max(1, high - 4), low + 1):
+            if high - pos <= _reach(pos):
+                out.append((shape, pos, still + 0.08 * pos + (0.6 * opens if pos > 5 else 0.0)))
+    return out
+
+
+def finger(events: list[dict], strings: list[int], frets: int) -> tuple[list[dict], int]:
+    """Place the whole part at once (Viterbi): ([{"t", "notes", "shape"}], notes
+    that could not be played).
+
+    As for the bass, moving the hand is what costs, less across a rest. Playing
+    over a string that is still ringing costs a little, which is what spreads an
+    arpeggio over the strings of its chord.
+    """
+    dropped = 0
+    steps = []
+    for ev in events:
+        notes, shapes = _playable(ev["notes"], strings, frets)
+        dropped += len(ev["notes"]) - len(notes)
+        if notes:
+            steps.append((ev["t"], notes, _states(shapes)))
+    if not steps:
+        return [], dropped
+
+    # Per state: (total cost, where the hand was left, back pointer).
+    table = [[(own, pos, -1) for _shape, pos, own in steps[0][2]]]
+    for (_, before, prev), (t, _, states) in pairwise(steps):
+        ease = 0.4 if t - max(n[1] for n in before) > 0.8 else 1.0
+        ringing = [
+            {s: f for (s, f), n in zip(shape, before, strict=True) if n[1] >= t + 0.12}
+            for shape, _pos, _own in prev
+        ]
+        was = table[-1]
+        row = []
+        for shape, pos, own in states:
+            best = (float("inf"), pos, -1)
+            for i, (total, hand, _) in enumerate(was):
+                cost = total + own
+                if cost >= best[0]:
+                    continue
+                if pos is not None and hand is not None and pos != hand:
+                    cost += ease * (0.4 + abs(pos - hand))
+                ring = ringing[i]
+                if ring:
+                    cost += 0.5 * sum(1 for s, f in shape if ring.get(s, f) != f)
+                if cost < best[0]:
+                    best = (cost, hand if pos is None else pos, i)
+            row.append(best)
+        table.append(row)
+
+    out = []
+    at = min(range(len(table[-1])), key=lambda i: table[-1][i][0])
+    for (t, notes, states), row in zip(reversed(steps), reversed(table), strict=True):
+        out.append({"t": t, "notes": notes, "shape": states[at][0]})
+        at = row[at][2]
+    out.reverse()
+    return out, dropped
+
+
+# ── entry point ──────────────────────────────────────────────────────────────
+
+_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+
+def string_names(tuning: tuple[int, ...]) -> list[str]:
+    """Highest first; written lower case when the lowest string shares its name."""
+    names = [_NAMES[p % 12] for p in tuning]
+    if names[0] == names[-1]:
+        names[0] = names[0].lower()
+    return names
+
+
+def arrange(
+    raw: list[list[float]],
+    beats: list[float],
+    bars: list[dict],
+    *,
+    tuning: str = "standard",
+    capo: int = 0,
+) -> dict:
+    """Detected notes -> the payload bass_tab() answers with, plus what the
+    guitar view needs (tuning choices, and how many notes did not fit)."""
+    name, opened = TUNINGS[tuning]
+    strings = [p + capo for p in reversed(opened)]
+    frets = MAX_FRET - capo
+    top = strings[-1] + frets
+    fits = [n for n in raw if strings[0] <= n[2] <= top]
+    placed, dropped = finger(_strums(fits), strings, frets)
+
+    notes: list[dict] = []
+    # A string stops ringing when it is played again.
+    last: dict[int, dict] = {}
+    for ev in placed:
+        t = ev["t"]
+        for (s, fret), n in zip(ev["shape"], ev["notes"], strict=True):
+            before = last.get(s)
+            if before and before["t"] + before["d"] > t:
+                before["d"] = round(t - before["t"], 4)
+            note = {
+                "t": round(t, 4),
+                "d": round(max(MIN_NOTE_SEC, n[1] - t), 4),
+                "midi": int(n[2]),
+                "string": len(strings) - 1 - s,
+                "fret": fret,
+                "beat": round(_beat_of(t, beats), 4),
+            }
+            last[s] = note
+            notes.append(note)
+
+    label = f"{len(strings)}-string guitar, {name}"
+    if capo:
+        label += f", capo {capo} (frets counted from the capo)"
+    return {
+        "version": CACHE_VERSION,
+        "instrument": "guitar",
+        "label": label,
+        "duration": round(max((n[1] for n in raw), default=0.0), 3),
+        "tuning": string_names(opened),
+        "tuningMidi": [p + capo for p in opened],
+        "tuningId": tuning,
+        "tunings": [{"id": k, "name": v[0]} for k, v in TUNINGS.items()],
+        "capo": capo,
+        "maxCapo": MAX_CAPO,
+        "maxFret": frets,
+        "tooLow": sum(1 for n in raw if n[2] < strings[0]),
+        "unplayable": dropped,
+        "beats": [round(b, 4) for b in beats],
+        "bars": [{"t": round(b["t"], 4), "beat": b["beat"], "beats": b["beats"]} for b in bars],
+        "notes": notes,
+    }
+
+
+def guitar_tab(
+    job_dir: Path, *, refresh: bool = False, tuning: str = "standard", capo: int = 0
+) -> dict:
+    """The guitar part of a job as tab, from cached notes when there are some."""
+    import soundfile as sf
+
+    raw = _notes_for(job_dir, refresh)
+    beats, bars = load_beat_grid(job_dir)
+    data = arrange(raw, beats, bar_lines(beats, bars), tuning=tuning, capo=capo)
+    data["duration"] = round(sf.info(str(job_dir / "stems" / "guitar.wav")).duration, 3)
+    return data

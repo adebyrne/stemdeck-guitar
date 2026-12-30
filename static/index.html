@@ -644,6 +644,11 @@
               <span class="bassview-title">Bass</span>
               <span class="bassview-status" id="tab-status"></span>
               <div class="bassview-actions">
+                <span class="bassview-guitar" id="tab-guitar-options" hidden>
+                  <select class="bassview-btn" id="tab-tuning" aria-label="Tuning" title="How the guitar is tuned"></select>
+                  <select class="bassview-btn" id="tab-capo" aria-label="Capo" title="Where the capo is; frets are counted from it"></select>
+                  <span class="bassview-sep" aria-hidden="true"></span>
+                </span>
                 <button class="bassview-btn" id="tab-rotate" type="button" title="Rotate the neck 90°">Rotate</button>
                 <span class="bassview-sep" aria-hidden="true"></span>
                 <button class="bassview-btn" id="tab-follow" type="button" aria-pressed="true" title="Keep the view locked to the playhead">Follow</button>
@@ -651,8 +656,8 @@
                 <button class="bassview-btn" data-role="zoom" id="tab-zoom-in" type="button" title="Zoom the tab in" aria-label="Zoom in">+</button>
                 <span class="bassview-sep" aria-hidden="true"></span>
                 <button class="bassview-btn" id="tab-export" type="button" title="Download this tab as a text file">Export TXT</button>
-                <button class="bassview-btn" id="tab-redo" type="button" title="Transcribe again from the bass stem">Re-analyse</button>
-                <button class="bassview-btn" id="tab-close" type="button" title="Close the bass view">Close</button>
+                <button class="bassview-btn" id="tab-redo" type="button" title="Transcribe again from the stem">Re-analyse</button>
+                <button class="bassview-btn" id="tab-close" type="button" title="Close this view">Close</button>
               </div>
             </div>
             <div class="bassview-body">
