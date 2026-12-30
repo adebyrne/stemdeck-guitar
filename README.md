@@ -52,7 +52,7 @@
 > macOS or Linux, Python 3.12 or newer:
 >
 > ```sh
-> git clone https://github.com/mb43/stemdeck-bass.git && cd stemdeck-bass
+> git clone https://github.com/mb43/stemdeck.git && cd stemdeck
 > ./run.sh setup     # installs ffmpeg and uv, then the Python side
 > ./run.sh start
 > ```
