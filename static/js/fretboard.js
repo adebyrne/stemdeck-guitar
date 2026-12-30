@@ -11,7 +11,7 @@
 
 import * as state from "./state.js";
 import * as tabData from "./tabData.js";
-import { CLOSE_FRETS, planWindows, windowAt } from "./neckWindow.js";
+import { CLOSE_FRETS, WIDE_FRETS, planWindows, windowAt } from "./neckWindow.js";
 import { storeGet, storeSet } from "./utils.js";
 
 const panel = document.getElementById("fretboard");
@@ -60,18 +60,37 @@ let stalled = 0;
 // 0 is nut-at-the-top. The neck is drawn in its own upright coordinate space
 // and the whole thing is turned by the canvas transform, so every measurement
 // below stays in one orientation no matter which way it ends up facing.
-let rotation = 0;
-const ROTATION_KEY = "stemdeck.fretboard.rotation";
-storeGet(ROTATION_KEY, 0).then((r) => {
-  rotation = Number(r) % 360 || 0;
-  dirty = true;
-});
+//
+// Each instrument keeps its own. The guitar starts lying down with the nut on
+// the left and the thin string on top, the way the tab under it reads.
+const ROTATION_KEYS = { bass: "stemdeck.fretboard.rotation", guitar: "stemdeck.fretboard.rotation.guitar" };
+const rotations = { bass: 0, guitar: 270 };
+for (const [name, key] of Object.entries(ROTATION_KEYS)) {
+  storeGet(key, null).then((r) => {
+    if (r !== null) rotations[name] = Number(r) % 360 || 0;
+    dirty = true;
+    replan();
+    announce();
+  });
+}
+
+/** Whether the neck lies across the full width of the view, over the tab. */
+export const isWide = () => tabData.getInstrument() === "guitar" && rotations.guitar % 180 !== 0;
+
+/** The turn being drawn. In the sidebar, narrow and tall, a guitar neck stands. */
+function rotationNow() {
+  const name = tabData.getInstrument();
+  return name === "guitar" && !panel.closest(".bassview") ? 0 : rotations[name];
+}
 
 /** Turn the neck a quarter turn. Exported so the bass view's button can call it. */
 export function rotate(by = 90) {
-  rotation = (((rotation + by) % 360) + 360) % 360;
-  storeSet(ROTATION_KEY, rotation);
+  const name = tabData.getInstrument();
+  rotations[name] = (((rotations[name] + by) % 360) + 360) % 360;
+  storeSet(ROTATION_KEYS[name], rotations[name]);
   dirty = true;
+  replan();
+  announce();
   draw();
 }
 
@@ -81,13 +100,21 @@ export function rotate(by = 90) {
 const CLOSE_KEY = "stemdeck.fretboard.closeup";
 let closeUp = { bass: false, guitar: true };
 let stops = [];
+const closeRows = () => (isWide() && rotationNow() ? WIDE_FRETS : CLOSE_FRETS);
+let planned = 0;
+function replan() {
+  planned = closeRows();
+  stops = planWindows(data?.notes, planned);
+}
 storeGet(CLOSE_KEY, null).then((v) => {
   closeUp = { ...closeUp, ...v };
   dirty = true;
   announce();
 });
 export const isCloseUp = () => closeUp[tabData.getInstrument()];
-const announce = () => window.dispatchEvent(new CustomEvent("stemdeck:neck-closeup"));
+function announce() {
+  window.dispatchEvent(new CustomEvent("stemdeck:neck-changed"));
+}
 
 export function toggleCloseUp() {
   closeUp = { ...closeUp, [tabData.getInstrument()]: !isCloseUp() };
@@ -139,7 +166,7 @@ function adopt(payload) {
   const highest = (payload?.notes || []).reduce((m, n) => Math.max(m, n.fret), 0);
   frets = Math.max(7, Math.min(tabData.getInstrument() === "guitar" ? 22 : 20, highest + 1));
   ringing.clear();
-  stops = planWindows(payload?.notes);
+  replan();
   showPrompt(false);
   dirty = true;
   draw();
@@ -206,9 +233,9 @@ function resize() {
   }
 }
 
-function geometry(w, h, from, rows) {
-  const left = 38;                 // gutter for fret numbers
-  const right = w - 18;            // room for a dot on the outer string
+function geometry(w, h, from, rows, wide) {
+  const left = wide ? 24 : 38;     // gutter for fret numbers
+  const right = w - (wide ? 11 : 18);   // room for a dot on the outer string
   const top = 38;                  // the string names, then the open-string row
   const bottom = h - 8;
   // The outer strings ARE the edges of the neck. Spacing them a half-column in
@@ -248,6 +275,7 @@ function draw() {
   const w = canvas.width / dpr;
   const h = canvas.height / dpr;
   const t = currentTime();
+  const rotation = rotationNow();
   const size = `${w}x${h}|${rotation}`;
   if (!dirty && t === lastT && data === lastData && size === lastSize) return;
   dirty = false;
@@ -262,9 +290,10 @@ function draw() {
   const lw = turned ? h : w;
   const lh = turned ? w : h;
   const close = isCloseUp();
+  if (close && planned !== closeRows()) replan();
   const from = close ? windowAt(stops, t) : 0;
-  const rows = close ? CLOSE_FRETS : frets;
-  const g = geometry(lw, lh, from, rows);
+  const rows = close ? planned : frets;
+  const g = geometry(lw, lh, from, rows, isWide() && turned);
   const firstFret = Math.floor(from) + 1;
   const lastFret = Math.ceil(from + rows);
   const names = stringNames();
@@ -309,7 +338,7 @@ function draw() {
   // column of digits nobody reads, and the inlays already say where you are.
   const numberSize = Math.max(10, Math.min(13, g.rowH * 0.55));
   ctx.font = `600 ${numberSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  ctx.textAlign = "right";
+  ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   for (let f = firstFret; f <= lastFret; f++) {
     const fy = Math.round(g.fretLineY(f)) + 0.5;
@@ -322,7 +351,7 @@ function draw() {
     ctx.stroke();
     if (close || f === 1 || SINGLE_DOTS.includes(f) || DOUBLE_DOTS.includes(f)) {
       ctx.fillStyle = PALETTE.dim;
-      ctx.fillText(String(f), g.boardLeft - 5, g.y(f));
+      write(ctx, String(f), g.boardLeft - (turned ? 9 : 5 + numberSize * 0.6), g.y(f));
     }
   }
 
@@ -392,7 +421,7 @@ function draw() {
 
     ctx.fillStyle = PALETTE.dim;
     ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillText(names[c], x, 7);
+    write(ctx, names[c], x, 7);
   }
 
   // What is coming, faintest first, so the eye reads the order.
@@ -442,6 +471,20 @@ function pluck(ctx, g, x, age, fret, col) {
   ctx.stroke();
 }
 
+/** Text the right way up, whichever way the neck is turned. */
+function write(ctx, text, x, y) {
+  const turn = rotationNow();
+  if (!turn) {
+    ctx.fillText(text, x, y);
+    return;
+  }
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate((-turn * Math.PI) / 180);
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
 function marker(ctx, g, note, { fill, alpha }) {
   if (!g.inView(note.fret)) return;
   const x = g.x(column(note.string));
@@ -467,7 +510,7 @@ function marker(ctx, g, note, { fill, alpha }) {
   ctx.font = `600 ${Math.round(r * 0.95)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(String(note.fret), x, y + 0.5);
+  write(ctx, String(note.fret), x, y + 0.5);
   ctx.restore();
 }
 

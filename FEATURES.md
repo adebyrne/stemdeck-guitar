@@ -78,7 +78,9 @@ A panel under the lanes, its height dragged and remembered.
   numbering, the sounding note filled and the next few outlined so the hand
   knows where it is going. Rotates in quarter turns. **Close-up** shows six
   frets at a readable size and slides along with the hand; on for guitar, off
-  for bass, remembered for each.
+  for bass, remembered for each. The guitar neck lies across the view above the
+  tab, nut on the left and thin string on top like the tab, with twelve frets
+  in close-up; **Rotate** stands it up beside the tab instead.
 - **Right two thirds** — the bass waveform with the tab directly beneath it on
   one time axis. Wheel across to move through the song, ctrl/cmd to zoom, drag
   to scrub. It follows the playhead until you drag away, then stays put until

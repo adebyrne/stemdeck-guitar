@@ -11,6 +11,8 @@
  */
 
 export const CLOSE_FRETS = 6;
+/** Lying down across the whole view there is room for a full octave. */
+export const WIDE_FRETS = 12;
 const SLIDE_SEC = 0.3;
 
 /** The stops of the close-up: [{ t, end, from }], showing frets from+1 to

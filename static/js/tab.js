@@ -12,7 +12,7 @@
 
 import * as state from "./state.js";
 import * as tabData from "./tabData.js";
-import { isCloseUp, rotate as rotateFretboard, toggleCloseUp } from "./fretboard.js";
+import { isCloseUp, isWide, rotate as rotateFretboard, toggleCloseUp } from "./fretboard.js";
 import { storeGet, storeSet } from "./utils.js";
 
 const panel = document.getElementById("bass-view");
@@ -297,7 +297,7 @@ function draw() {
   const tEnd = timeAt(w);
 
   // ── the stem's waveform, on the same axis as the notes below it ──
-  const waveH = Math.max(18, Math.round(h * WAVE_FRAC));
+  const waveH = Math.max(18, Math.round(h * (isWide() ? 0.2 : WAVE_FRAC)));
   if (peaks?.length && data?.duration) {
     const mid = waveH / 2;
     const scale = waveH * 0.46;
@@ -477,6 +477,7 @@ function setOpen(next, instrument = tabData.getInstrument()) {
   syncOptions();
   syncCloseUp();
   homeFretboard(next);
+  syncLayout();
   syncChip();
   if (next) {
     ensureLoaded();
@@ -553,7 +554,17 @@ function syncCloseUp() {
   closeUpBtn?.setAttribute("aria-pressed", String(isCloseUp()));
   closeUpBtn?.classList.toggle("on", isCloseUp());
 }
-window.addEventListener("stemdeck:neck-closeup", syncCloseUp);
+/** The neck beside the tab, or lying across the view above it. */
+function syncLayout() {
+  if (!panel) return;
+  panel.dataset.neck = layout();
+  lastKey = "";
+  reclampHeight();
+}
+window.addEventListener("stemdeck:neck-changed", () => {
+  syncCloseUp();
+  syncLayout();
+});
 zoomInBtn?.addEventListener("click", () => { pps = Math.min(MAX_PPS, pps * 1.35); draw(); });
 zoomOutBtn?.addEventListener("click", () => { pps = Math.max(MIN_PPS, pps / 1.35); draw(); });
 
@@ -649,7 +660,7 @@ function setHeight(px, persist) {
   const h = Math.round(Math.max(MIN_H, Math.min(MAX_H, availableHeight(), px)));
   panel?.style.setProperty("--bassview-h", `${h}px`);
   lastKey = "";
-  if (persist) storeSet(HEIGHT_KEY, h);
+  if (persist) storeSet(HEIGHT_KEYS[layout()], h);
 }
 
 /**
@@ -661,9 +672,15 @@ function setHeight(px, persist) {
  * Starts at tab.css's own default so a panel that has never been dragged still
  * has something to grow back to.
  */
-const DEFAULT_H = 320;
-let wanted = DEFAULT_H;
-storeGet(HEIGHT_KEY, null).then((h) => { if (h) { wanted = h; setHeight(h, false); } });
+// The neck lying over the tab needs more height than beside it, so each layout
+// keeps its own.
+const DEFAULT_H = { side: 320, wide: 440 };
+const HEIGHT_KEYS = { side: HEIGHT_KEY, wide: `${HEIGHT_KEY}.wide` };
+const wanted = { ...DEFAULT_H };
+const layout = () => (isWide() ? "wide" : "side");
+for (const [name, key] of Object.entries(HEIGHT_KEYS)) {
+  storeGet(key, null).then((h) => { if (h) { wanted[name] = h; reclampHeight(); } });
+}
 
 // The rack opening, collapsing or closing changes how much room there is, and
 // so does the window. Re-apply the height that was actually asked for, so the
@@ -676,8 +693,7 @@ storeGet(HEIGHT_KEY, null).then((h) => { if (h) { wanted = h; setHeight(h, false
 // replaced.
 function reclampHeight() {
   if (!panel || panel.hidden) return;
-  const target = wanted || DEFAULT_H;
-  setHeight(target, false);
+  setHeight(wanted[layout()], false);
 }
 window.addEventListener("stemdeck:layout", reclampHeight);
 window.addEventListener("resize", reclampHeight);
@@ -689,14 +705,14 @@ grip?.addEventListener("pointerdown", (e) => {
   const startH = panel.getBoundingClientRect().height;
   grip.setPointerCapture(e.pointerId);
   panel.classList.add("resizing");
-  const move = (ev) => { wanted = startH + (startY - ev.clientY); setHeight(wanted, false); };
+  const move = (ev) => { wanted[layout()] = startH + (startY - ev.clientY); setHeight(wanted[layout()], false); };
   const up = (ev) => {
     grip.releasePointerCapture(e.pointerId);
     panel.classList.remove("resizing");
     grip.removeEventListener("pointermove", move);
     grip.removeEventListener("pointerup", up);
-    wanted = startH + (startY - ev.clientY);
-    setHeight(wanted, true);
+    wanted[layout()] = startH + (startY - ev.clientY);
+    setHeight(wanted[layout()], true);
   };
   grip.addEventListener("pointermove", move);
   grip.addEventListener("pointerup", up);
