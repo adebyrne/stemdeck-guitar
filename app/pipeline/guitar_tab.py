@@ -331,6 +331,58 @@ def finger(events: list[dict], strings: list[int], frets: int) -> tuple[list[dic
     return out, dropped
 
 
+# ── beat one ──
+
+# How much of the judgement is on the first half of each beat, and how far
+# ahead of the next best a beat has to be. Below that nothing is said.
+FIRST_HALF = 0.65
+CLEAR_LEAD = 1.15
+MIN_BEATS = 32
+
+
+def first_downbeat(notes: list[list[float]], beats: list[float]) -> int | None:
+    """Which of the first four beats starts a bar, or None when it is not clear.
+
+    Chords change on beat one more than anywhere else, so this measures how much
+    the harmony moves at each beat and takes the beat of four where it moves
+    most. Many songs bring the chord in an eighth early, which makes the beat
+    before look like the change: the first half of each beat, where that chord
+    has not arrived yet, is weighed on its own for that. Assumes 4/4.
+    """
+    import numpy as np
+
+    if len(beats) < MIN_BEATS or not notes:
+        return None
+    grid = np.asarray(beats, float)
+
+    def movement(part: float):
+        chroma = np.zeros((len(grid) - 1, 12))
+        for start, end, pitch, strength in notes:
+            first = max(0, int(np.searchsorted(grid, start + 0.03)) - 1)
+            for i in range(first, min(len(chroma), int(np.searchsorted(grid, end)))):
+                until = grid[i] + part * (grid[i + 1] - grid[i])
+                chroma[i, int(pitch) % 12] += strength * max(
+                    0, min(end, until) - max(start, grid[i])
+                )
+        size = np.linalg.norm(chroma, axis=1)
+        heard = (size[1:] > 0) & (size[:-1] > 0)
+        same = (chroma[1:] * chroma[:-1]).sum(1) / np.maximum(1e-9, size[1:] * size[:-1])
+        found = np.zeros(4)
+        for q in range(4):
+            here = heard & ((np.arange(1, len(grid) - 1)) % 4 == q)
+            if here.sum() < MIN_BEATS // 8:
+                return None
+            found[q] = (1 - same[here]).mean()
+        return found
+
+    halves, whole = movement(0.45), movement(1.0)
+    if halves is None or whole is None:
+        return None
+    score = FIRST_HALF * halves + (1 - FIRST_HALF) * whole
+    best, second = np.argsort(-score)[:2]
+    return int(best) if score[best] > CLEAR_LEAD * score[second] and score[best] > 0.02 else None
+
+
 # ── entry point ──────────────────────────────────────────────────────────────
 
 _NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -417,8 +469,15 @@ def guitar_tab(
     """The guitar part of a job as tab, from cached notes when there are some."""
     import soundfile as sf
 
-    raw = _notes_for(job_dir, refresh)[style]
+    both = _notes_for(job_dir, refresh)
+    raw = both[style]
     beats, bars = load_beat_grid(job_dir)
+    # Detection often finds the beats and not the bars. A grid with bars, found
+    # or set by the user, is always taken as it is.
+    guessed = None if bars else first_downbeat(both["picked"], beats)
+    if guessed is not None:
+        bars = [{"beat": guessed, "beats_per_bar": 4}]
     data = arrange(raw, beats, bar_lines(beats, bars), tuning=tuning, capo=capo, style=style)
     data["duration"] = round(sf.info(str(job_dir / "stems" / "guitar.wav")).duration, 3)
+    data["barsGuessed"] = guessed is not None
     return data

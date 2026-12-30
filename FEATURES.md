@@ -58,6 +58,13 @@ chip on the Guitar lane.
   Only the notes are cached (`stems/guitar-notes.json`), so changing the tuning
   or correcting the beat grid does not transcribe again.
 
+When the beat grid has no bars, beat one is worked out from where the chords
+change (4/4 only), and left alone when that is not clear. Set the bars in the
+grid editor to overrule it.
+
+Tried and left out: guessing the tuning. It finds open tunings well, but on
+made-up songs in standard it was wrong about as often as right.
+
 Known limits: two guitars share one stem, and distortion adds notes that were
 not played. No bends, slides or hammer-ons. Not on Intel Macs, which have no
 onnxruntime. The Logic export does not carry the guitar's notes yet.

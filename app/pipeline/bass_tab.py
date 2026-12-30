@@ -326,6 +326,10 @@ def bar_lines(beats: list[float], bars: list[dict]) -> list[dict]:
         while ci + 1 < len(changes) and changes[ci + 1]["beat"] <= i:
             ci += 1
         n = max(1, changes[ci]["n"])
+        # A mark is where a bar starts, so the bar before it stops there: a
+        # song that begins on beat four has a bar of one beat first.
+        if ci + 1 < len(changes):
+            n = min(n, changes[ci + 1]["beat"] - i)
         out.append({"t": beats[i], "beat": i, "beats": n})
         i += n
     return out

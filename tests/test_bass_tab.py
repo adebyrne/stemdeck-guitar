@@ -72,6 +72,12 @@ def test_bar_lines_follow_the_meter_changes_in_the_grid():
     assert [b["beats"] for b in out] == [4, 4, 2, 2]
 
 
+def test_a_first_bar_that_starts_late_moves_every_bar_line():
+    beats = [i * 0.5 for i in range(12)]
+    out = bass_tab.bar_lines(beats, [{"beat": 1, "beats_per_bar": 4}])
+    assert [(b["beat"], b["beats"]) for b in out] == [(0, 1), (1, 4), (5, 4), (9, 4)]
+
+
 def test_the_grid_the_user_corrected_wins_over_the_detected_one(tmp_path):
     stems = tmp_path / "stems"
     stems.mkdir()

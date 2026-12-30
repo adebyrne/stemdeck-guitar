@@ -201,6 +201,31 @@ def test_the_engine_hears_a_chord_and_a_line(tmp_path: Path):
     assert data["duration"] == pytest.approx(4.0)
 
 
+def _strummed_song(starts_on: int, early: float = 0.0) -> tuple[list, list]:
+    """Eighths on four chords, a bar each, the chord arriving `early` beats early."""
+    beats = [i * 0.5 for i in range(65)]
+    chords = [(43, 47, 50, 55), (40, 47, 52, 55), (48, 52, 55, 60), (50, 57, 62, 66)]
+    notes = []
+    for eighth in range(128):
+        bar = int((eighth / 2 - starts_on + early) // 4)
+        t = eighth * 0.25
+        notes += [[t, t + 0.22, p, 0.8] for p in chords[bar % 4]]
+    return notes, beats
+
+
+@pytest.mark.parametrize("starts_on", [0, 1, 2, 3])
+@pytest.mark.parametrize("early", [0.0, 0.5])
+def test_beat_one_is_where_the_chords_change(starts_on, early):
+    assert guitar_tab.first_downbeat(*_strummed_song(starts_on, early)) == starts_on
+
+
+def test_beat_one_is_not_guessed_without_a_chord_change():
+    notes, beats = _strummed_song(0)
+    one_chord = [[a, b, (43, 47, 50, 55)[i % 4], v] for i, (a, b, _, v) in enumerate(notes)]
+    assert guitar_tab.first_downbeat(one_chord, beats) is None
+    assert guitar_tab.first_downbeat(notes, beats[:16]) is None
+
+
 def test_fast_strumming_is_heard_stroke_by_stroke(tmp_path: Path):
     """Runs the model, on sixteenths at 105 BPM over a chord left ringing."""
     pytest.importorskip("onnxruntime")
