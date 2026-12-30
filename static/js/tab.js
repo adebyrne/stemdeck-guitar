@@ -135,6 +135,7 @@ function describe(d) {
     name === "bass" ? "standard tuning" : "",
     low,
     d.unplayable ? `${d.unplayable} left out as unplayable` : "",
+    Math.abs(d.cents ?? 0) >= 15 ? `recording is ${Math.abs(d.cents)} cents ${d.cents > 0 ? "sharp" : "flat"}, retune to play along` : "",
     d.barsGuessed ? "beat 1 guessed from the chords" : "",
     "machine transcription, trust your ears",
   ].filter(Boolean).join(" · ");

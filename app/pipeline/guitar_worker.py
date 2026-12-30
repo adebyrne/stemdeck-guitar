@@ -1,8 +1,9 @@
 """Notes from a guitar stem, in a process of its own.
 
 ``python -m app.pipeline.guitar_worker <stem.wav> <out.json>`` writes
-``{"picked": notes, "strummed": notes}``, each note ``[start s, end s, MIDI
-pitch, strength 0..1]``: the model's one answer, read in two ways. Exit code 3 means the
+``{"picked": notes, "strummed": notes, "cents": c}``, each note ``[start s, end s, MIDI
+pitch, strength 0..1]``: the model's one answer, read in two ways. ``cents``
+is how far above those pitches the recording sounds. Exit code 3 means the
 note engine cannot be loaded here (Intel Macs have no onnxruntime).
 
 A separate process because the engine (Spotify's Basic Pitch, vendored in
@@ -98,6 +99,65 @@ def plain(notes: list) -> list[list]:
     )
 
 
+# Recordings off concert pitch. A song sped up in the studio can sit between two
+# keys, and the model, which knows only semitones, then hears next to nothing.
+# How far to look, in cents, and how much clearer the notes must come through
+# before anything is changed.
+COARSE = (0, -25, 25, 50)
+FINE = 10
+WORTH_IT = 1.04
+LISTEN_SEC = 30
+# From here the semitone above and the one below are about as near.
+HALFWAY = 35
+
+
+def shifted(audio, rate: int, cents: int):
+    """The audio played faster (up) or slower (down) by `cents`."""
+    import librosa
+
+    if not cents:
+        return audio
+    return librosa.resample(audio, orig_sr=rate, target_sr=rate / 2 ** (cents / 1200))
+
+
+def find_shift(audio, rate: int, clarity) -> int:
+    """The shift, in cents, at which the model hears the guitar most clearly.
+
+    Asked of the model itself, on the loudest half minute: a tuning estimate
+    from the spectrum was up to 20 cents out on real stems.
+    """
+    import numpy as np
+
+    n = rate * LISTEN_SEC
+    if len(audio) > n:
+        power = np.cumsum(np.concatenate([[0], audio.astype(float) ** 2]))
+        starts = np.arange(0, len(audio) - n, rate)
+        at = int(starts[np.argmax(power[starts + n] - power[starts])])
+        audio = audio[at : at + n]
+    heard = {c: clarity(shifted(audio, rate, c)) for c in COARSE}
+    best = max(heard, key=heard.get)
+    for c in (best - FINE, best + FINE):
+        heard[c] = clarity(shifted(audio, rate, c))
+    best = max(heard, key=heard.get)
+    return best if heard[best] > WORTH_IT * heard[0] else 0
+
+
+def nearer_key(notes: list[list], cents: int) -> int:
+    """Semitones to add to every pitch when a shift lands halfway.
+
+    A recording a quarter-tone off is as near to one key as to the next. Players
+    choose keys with open strings in them, so the one with more of its notes on
+    E, A, D, G and B wins.
+    """
+    if abs(cents) < HALFWAY or not notes:
+        return 0
+    natural = {4, 9, 2, 7, 11}
+    other = 1 if cents < 0 else -1
+    here = sum(n[3] for n in notes if n[2] % 12 in natural)
+    there = sum(n[3] for n in notes if (n[2] + other) % 12 in natural)
+    return other if there > here else 0
+
+
 def main(argv: list[str]) -> int:
     audio, out = Path(argv[0]), Path(argv[1])
     vendor = Path(__file__).resolve().parents[1] / "_vendor" / "transcribe"
@@ -106,8 +166,10 @@ def main(argv: list[str]) -> int:
         sys.modules[name] = None  # type: ignore[assignment]
     sys.path.insert(0, str(vendor))
     try:
+        import librosa
         import numpy as np
         import onnxruntime  # noqa: F401
+        import soundfile as sf
         from basic_pitch import inference, note_creation
         from basic_pitch.constants import AUDIO_SAMPLE_RATE, FFT_HOP
     except ImportError as exc:
@@ -115,11 +177,28 @@ def main(argv: list[str]) -> int:
         return ENGINE_MISSING
 
     model_file = vendor / "basic_pitch" / "saved_models" / "icassp_2022" / "nmp.onnx"
-    output = inference.run_inference(audio, inference.Model(str(model_file)))
+    model = inference.Model(str(model_file))
+    heard = out.with_name(out.name + ".wav")
+
+    def listen(samples) -> dict:
+        sf.write(heard, samples, AUDIO_SAMPLE_RATE, subtype="PCM_16")
+        return inference.run_inference(heard, model)
+
+    def clarity(samples) -> float:
+        # How sure the model is of the four strongest pitches at each moment.
+        return float(np.sort(listen(samples)["note"], axis=1)[:, -4:].mean())
+
+    samples, _ = librosa.load(str(audio), sr=AUDIO_SAMPLE_RATE, mono=True)
+    try:
+        cents = find_shift(samples, AUDIO_SAMPLE_RATE, clarity)
+        output = listen(shifted(samples, AUDIO_SAMPLE_RATE, cents))
+    finally:
+        heard.unlink(missing_ok=True)
     frames = output["note"]
     onsets, frames = note_creation.constrain_frequency(output["onset"], frames, MAX_HZ, MIN_HZ)
     onsets = note_creation.get_infered_onsets(onsets, frames)
-    times = note_creation.model_frames_to_time(len(frames))
+    # Back to the recording's own clock: shifting changed its speed.
+    times = note_creation.model_frames_to_time(len(frames)) * 2 ** (cents / 1200)
     strummed = strokes(frames, onsets, times)
     # The decoder wants an attack to be strictly louder than the frames either
     # side, so one spread evenly over two frames is no attack at all. A slope
@@ -137,7 +216,13 @@ def main(argv: list[str]) -> int:
         melodia_trick=False,
     )
     picked = [[times[a], times[b], pitch, strength] for a, b, pitch, strength in found]
-    out.write_text(json.dumps({"picked": plain(picked), "strummed": plain(strummed)}))
+    key = nearer_key(strummed, cents)
+    for note in (*picked, *strummed):
+        note[2] += key
+    # How far above the notes written the recording sounds.
+    offset = -cents - 100 * key
+    result = {"picked": plain(picked), "strummed": plain(strummed), "cents": offset}
+    out.write_text(json.dumps(result))
     return 0
 
 

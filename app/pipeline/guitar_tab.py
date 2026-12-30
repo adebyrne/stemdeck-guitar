@@ -28,7 +28,7 @@ from app.pipeline.bass_tab import _beat_of, bar_lines, load_beat_grid
 
 log = logging.getLogger("stemdeck.guitartab")
 
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 CACHE_NAME = "guitar-notes.json"
 TIMEOUT_SEC = 30 * 60
 
@@ -106,7 +106,7 @@ def tuning_for(tuning: str) -> tuple[str, tuple[int, ...]]:
 # ── notes ────────────────────────────────────────────────────────────────────
 
 
-def _transcribe(stem: Path) -> dict[str, list[list[float]]]:
+def _transcribe(stem: Path) -> dict:
     from app.pipeline.guitar_worker import ENGINE_MISSING
 
     out = stem.with_name(f".{CACHE_NAME}.part")
@@ -126,18 +126,18 @@ def _transcribe(stem: Path) -> dict[str, list[list[float]]]:
         out.unlink(missing_ok=True)
 
 
-def _cached(cache: Path) -> dict[str, list[list[float]]] | None:
+def _cached(cache: Path) -> dict | None:
     try:
         data = json.loads(cache.read_text())
         if data["version"] != CACHE_VERSION:
             return None
-        return {style: data["notes"][style] for style in STYLES}
+        return {key: data["notes"][key] for key in (*STYLES, "cents")}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
-def _notes_for(job_dir: Path, refresh: bool) -> dict[str, list[list[float]]]:
-    """The notes of the stem in each of STYLES."""
+def _notes_for(job_dir: Path, refresh: bool) -> dict:
+    """The notes of the stem in each of STYLES, and the recording's "cents"."""
     stem = job_dir / "stems" / "guitar.wav"
     cache = job_dir / "stems" / CACHE_NAME
     if not stem.is_file():
@@ -480,4 +480,5 @@ def guitar_tab(
     data = arrange(raw, beats, bar_lines(beats, bars), tuning=tuning, capo=capo, style=style)
     data["duration"] = round(sf.info(str(job_dir / "stems" / "guitar.wav")).duration, 3)
     data["barsGuessed"] = guessed is not None
+    data["cents"] = both["cents"]
     return data

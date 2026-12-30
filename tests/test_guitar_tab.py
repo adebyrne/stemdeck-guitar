@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app.pipeline import bass_tab, guitar_tab
+from app.pipeline import bass_tab, guitar_tab, guitar_worker
 
 STANDARD = [40, 45, 50, 55, 59, 64]
 
@@ -163,7 +163,7 @@ def test_notes_are_transcribed_once_and_reused(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(
         guitar_tab,
         "_transcribe",
-        lambda p: calls.append(p) or {"picked": _line(40, 43), "strummed": []},
+        lambda p: calls.append(p) or {"picked": _line(40, 43), "strummed": [], "cents": 0},
     )
     first = guitar_tab._notes_for(tmp_path, False)
     assert guitar_tab._notes_for(tmp_path, False) == json.loads(json.dumps(first))
@@ -224,6 +224,45 @@ def test_beat_one_is_not_guessed_without_a_chord_change():
     one_chord = [[a, b, (43, 47, 50, 55)[i % 4], v] for i, (a, b, _, v) in enumerate(notes)]
     assert guitar_tab.first_downbeat(one_chord, beats) is None
     assert guitar_tab.first_downbeat(notes, beats[:16]) is None
+
+
+def test_halfway_between_two_keys_goes_to_the_one_with_open_strings():
+    in_d = [[0, 1, p, 0.8] for p in (50, 57, 62, 66, 55, 59, 45, 52)]
+    in_e_flat = [[a, b, p + 1, v] for a, b, p, v in in_d]
+    assert guitar_worker.nearer_key(in_d, -50) == 0
+    assert guitar_worker.nearer_key(in_e_flat, 50) == -1
+    assert guitar_worker.nearer_key(in_e_flat, 20) == 0
+
+
+@pytest.mark.parametrize("cents", [0, 50, -30])
+def test_a_recording_off_concert_pitch_is_still_heard(tmp_path: Path, cents):
+    pytest.importorskip("onnxruntime")
+    import numpy as np
+    import soundfile as sf
+
+    rate = 22050
+    chords = [(50, 57, 62, 66), (43, 50, 55, 59), (45, 52, 57, 61), (50, 57, 62, 66)]
+    audio = np.zeros(rate * 9)
+    for i, chord in enumerate(chords):
+        for k in range(4):
+            t = np.arange(int(rate * 0.5)) / rate
+            hit = np.exp(-3 * t) * np.minimum(1, t * 300)
+            tone = sum(
+                np.sin(2 * np.pi * h * 440 * 2 ** ((p - 69) / 12 + cents / 1200) * t) / h**1.5
+                for p in chord
+                for h in range(1, 7)
+            )
+            at = int((0.3 + i * 2 + k * 0.5) * rate)
+            audio[at : at + len(t)] += tone * hit
+    (tmp_path / "stems").mkdir()
+    sf.write(tmp_path / "stems" / "guitar.wav", audio / np.abs(audio).max() * 0.7, rate)
+
+    data = guitar_tab.guitar_tab(tmp_path)
+    # The model hears about as well anywhere within a fifth of a semitone.
+    assert abs(data["cents"] - cents) <= 20
+    want = {(i, p) for i, chord in enumerate(chords) for p in chord}
+    heard = {(int((n["t"] - 0.2) // 2), n["midi"]) for n in data["notes"]}
+    assert len(want & heard) >= 14
 
 
 def test_fast_strumming_is_heard_stroke_by_stroke(tmp_path: Path):
