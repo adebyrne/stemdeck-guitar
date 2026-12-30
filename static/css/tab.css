@@ -23,6 +23,8 @@
 .bassview[data-instrument="guitar"], .tab-chip[data-instrument="guitar"] { --tab-stem: var(--guitar); }
 .bassview-guitar { display: flex; align-items: center; gap: 6px; }
 .bassview-guitar[hidden] { display: none; }
+.bassview-guitar input { width: 118px; cursor: text; }
+.bassview-guitar input[hidden] { display: none; }
 .bassview-guitar select { padding: 0 6px; max-width: 170px; }
 
 /* Drag the top edge. A wide hit area over a thin visible line, because a

@@ -104,6 +104,25 @@ def test_capo_and_tuning_move_the_frets():
     assert guitar_tab.arrange(low, [], [], tuning="dropd")["tooLow"] == 0
 
 
+def test_a_typed_tuning_lands_on_the_octaves_players_use():
+    typed = {"openg": "D G D G B D", "openc": "C G C G C E", "opena": "E A E A C# E",
+             "dadgad": "DADGAD", "eb": "Eb Ab Db Gb Bb Eb"}  # fmt: skip
+    for preset, notes in typed.items():
+        assert guitar_tab.tuning_for(f"custom:{notes}")[1] == guitar_tab.TUNINGS[preset][1]
+
+
+@pytest.mark.parametrize("bad", ["nope", "custom:", "custom:D G D", "custom:H G D G B D"])
+def test_a_tuning_that_is_not_one_is_refused(bad):
+    with pytest.raises(ValueError):
+        guitar_tab.tuning_for(bad)
+
+
+def test_an_open_tuning_plays_its_chord_on_open_strings():
+    data = guitar_tab.arrange(_chord(38, 43, 50, 55, 59, 62), [], [], tuning="custom:D G D G B D")
+    assert [n["fret"] for n in data["notes"]] == [0] * 6
+    assert "Custom (D G D G B D)" in data["label"]
+
+
 def test_a_string_stops_ringing_when_it_is_played_again():
     data = guitar_tab.arrange([[0.0, 3.0, 40, 0.8], [1.0, 2.0, 41, 0.8]], [], [])
     assert data["notes"][0]["d"] == pytest.approx(1.0)

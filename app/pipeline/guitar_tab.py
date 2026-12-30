@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 import sys
 import threading
@@ -44,8 +45,16 @@ TUNINGS: dict[str, tuple[str, tuple[int, ...]]] = {
     "dadgad": ("DADGAD", (62, 57, 55, 50, 45, 38)),
     "openg": ("Open G (D G D G B D)", (62, 59, 55, 50, 43, 38)),
     "opend": ("Open D (D A D F# A D)", (62, 57, 54, 50, 45, 38)),
+    "opene": ("Open E (E B E G# B E)", (64, 59, 56, 52, 47, 40)),
+    "opena": ("Open A (E A E A C# E)", (64, 61, 57, 52, 45, 40)),
+    "openc": ("Open C (C G C G C E)", (64, 60, 55, 48, 43, 36)),
+    "dropdd": ("Double drop D (D A D G B D)", (62, 59, 55, 50, 45, 38)),
     "seven": ("7-string (B E A D G B E)", (64, 59, 55, 50, 45, 40, 35)),
 }
+
+# A tuning typed in by the user: "custom:D G D G B D", lowest string first.
+CUSTOM = "custom:"
+_LETTERS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 # Onsets this close together are one strum.
 STRUM_SEC = 0.05
@@ -62,6 +71,31 @@ _lock = threading.Lock()
 
 class EngineUnavailable(RuntimeError):
     """The note engine cannot run on this machine."""
+
+
+def tuning_for(tuning: str) -> tuple[str, tuple[int, ...]]:
+    """(name, open strings, highest first) for a preset's id or a custom
+    tuning. Raises ValueError, in words for the user, for anything else.
+
+    A custom tuning is note names only. Each string is taken at the octave
+    nearest to where it sits in standard tuning, which is where its gauge
+    leaves it.
+    """
+    if tuning in TUNINGS:
+        return TUNINGS[tuning]
+    if not tuning.startswith(CUSTOM):
+        raise ValueError("unknown tuning")
+    names = re.findall(r"[A-G][#b]?", tuning[len(CUSTOM) :])
+    if len(names) != 6 or "".join(names) != tuning[len(CUSTOM) :].replace(" ", ""):
+        raise ValueError("a tuning is six notes, lowest string first, such as D G D G B D")
+    pitches = []
+    for name, usual in zip(names, reversed(TUNINGS["standard"][1]), strict=True):
+        note = _LETTERS[name[0]] + {"#": 1, "b": -1}.get(name[1:], 0)
+        # -6..+5 semitones from the string's usual pitch.
+        pitches.append(usual + (note - usual + 6) % 12 - 6)
+    if any(b <= a for a, b in pairwise(pitches)):
+        raise ValueError("each string has to be higher than the one before it")
+    return f"Custom ({' '.join(names)})", tuple(reversed(pitches))
 
 
 # ── notes ────────────────────────────────────────────────────────────────────
@@ -295,7 +329,7 @@ def arrange(
 ) -> dict:
     """Detected notes -> the payload bass_tab() answers with, plus what the
     guitar view needs (tuning choices, and how many notes did not fit)."""
-    name, opened = TUNINGS[tuning]
+    name, opened = tuning_for(tuning)
     strings = [p + capo for p in reversed(opened)]
     frets = MAX_FRET - capo
     top = strings[-1] + frets

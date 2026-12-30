@@ -12,7 +12,7 @@
 
 import * as state from "./state.js";
 import * as tabData from "./tabData.js";
-import { rotate as rotateFretboard } from "./fretboard.js";
+import { isCloseUp, rotate as rotateFretboard, toggleCloseUp } from "./fretboard.js";
 import { storeGet, storeSet } from "./utils.js";
 
 const panel = document.getElementById("bass-view");
@@ -21,12 +21,14 @@ const statusEl = document.getElementById("tab-status");
 const titleEl = panel?.querySelector(".bassview-title");
 const guitarOnly = document.getElementById("tab-guitar-options");
 const tuningSel = document.getElementById("tab-tuning");
+const customInput = document.getElementById("tab-tuning-custom");
 const capoSel = document.getElementById("tab-capo");
 // The toggles live on the Bass and Guitar lanes in the mixer, not in the
 // chrome: a tab belongs to its stem, so its switch belongs on that stem's row.
 const chips = new Map();   // instrument -> button
 const closeBtn = document.getElementById("tab-close");
 const rotateBtn = document.getElementById("tab-rotate");
+const closeUpBtn = document.getElementById("tab-closeup");
 const followBtn = document.getElementById("tab-follow");
 const grip = document.getElementById("bassview-grip");
 const fretSlot = document.getElementById("bassview-fret");
@@ -136,18 +138,36 @@ function describe(d) {
   ].filter(Boolean).join(" · ");
 }
 
+// A typed tuning is kept as "custom:D G D G B D" (guitar_tab.py tuning_for).
+const CUSTOM = "custom:";
+
+/** "dgdgbd", "D-G-D-G-B-D" or "Eb Ab Db Gb Bb Eb" as six spaced note names, or
+ *  null. Run together, every b is the note B: flats need the spaces. */
+function readTuning(text) {
+  const parts = text.trim().split(/[\s,\-]+/).filter(Boolean);
+  const names = parts.length === 1 ? parts[0].toUpperCase().match(/[A-G]#?/g) ?? [] : parts;
+  const clean = names.map((n) => n[0].toUpperCase() + n.slice(1).toLowerCase());
+  const whole = parts.length !== 1 || clean.join("").toUpperCase() === parts[0].toUpperCase();
+  return whole && clean.length === 6 && clean.every((n) => /^[A-G][#b]?$/.test(n)) ? clean.join(" ") : null;
+}
+
 /** The tuning and capo of the song being shown; the bass has neither yet. */
 function syncOptions() {
   const guitar = tabData.getInstrument() === "guitar";
   if (!tuningSel || !capoSel) return;
-  if (data?.tunings && tuningSel.options.length !== data.tunings.length) {
-    tuningSel.replaceChildren(...data.tunings.map((x) => new Option(x.name, x.id)));
+  if (data?.tunings && !tuningSel.options.length) {
+    tuningSel.replaceChildren(...data.tunings.map((x) => new Option(x.name, x.id)), new Option("Custom…", CUSTOM));
     capoSel.replaceChildren(...Array.from({ length: data.maxCapo + 1 }, (_, i) => new Option(i ? `Capo ${i}` : "No capo", String(i))));
   }
   if (guitarOnly) guitarOnly.hidden = !guitar || !tuningSel.options.length;
   if (!guitar) return;
   const now = tabData.optionsFor(state.currentJobId);
-  tuningSel.value = now.tuning;
+  const custom = now.tuning.startsWith(CUSTOM);
+  tuningSel.value = custom ? CUSTOM : now.tuning;
+  if (customInput) {
+    customInput.hidden = !custom;
+    customInput.value = custom ? now.tuning.slice(CUSTOM.length) : "";
+  }
   capoSel.value = String(now.capo);
 }
 
@@ -157,7 +177,25 @@ function retune(change) {
   tabData.setOptions(jobId, change);
   loadedKey = null;   // the next frame loads it, now or after a load under way
 }
-tuningSel?.addEventListener("change", () => retune({ tuning: tuningSel.value }));
+tuningSel?.addEventListener("change", () => {
+  if (tuningSel.value !== CUSTOM) {
+    retune({ tuning: tuningSel.value });
+    return;
+  }
+  // Nothing changes until the notes are typed.
+  customInput.hidden = false;
+  customInput.focus();
+  setStatus("Type the six strings, lowest first, then press Enter");
+});
+customInput?.addEventListener("change", () => {
+  const notes = readTuning(customInput.value);
+  if (notes) retune({ tuning: CUSTOM + notes });
+  else setStatus("A tuning is six notes, lowest string first, such as D G D G B D");
+});
+customInput?.addEventListener("keydown", (e) => {
+  e.stopPropagation();   // the studio's shortcuts are single letters
+  if (e.key === "Enter") customInput.blur();
+});
 capoSel?.addEventListener("change", () => retune({ capo: Number(capoSel.value) }));
 
 async function ensurePeaks(jobId) {
@@ -433,6 +471,7 @@ function setOpen(next, instrument = tabData.getInstrument()) {
   }
   if (titleEl) titleEl.textContent = instrument === "guitar" ? "Guitar" : "Bass";
   syncOptions();
+  syncCloseUp();
   homeFretboard(next);
   syncChip();
   if (next) {
@@ -505,6 +544,12 @@ exportBtn?.addEventListener("click", () => {
 });
 
 rotateBtn?.addEventListener("click", () => rotateFretboard());
+closeUpBtn?.addEventListener("click", () => toggleCloseUp());
+function syncCloseUp() {
+  closeUpBtn?.setAttribute("aria-pressed", String(isCloseUp()));
+  closeUpBtn?.classList.toggle("on", isCloseUp());
+}
+window.addEventListener("stemdeck:neck-closeup", syncCloseUp);
 zoomInBtn?.addEventListener("click", () => { pps = Math.min(MAX_PPS, pps * 1.35); draw(); });
 zoomOutBtn?.addEventListener("click", () => { pps = Math.max(MIN_PPS, pps / 1.35); draw(); });
 

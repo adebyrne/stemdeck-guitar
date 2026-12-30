@@ -25,7 +25,7 @@ from starlette.background import BackgroundTask
 from app.core.config import EXTRA_STEM_NAMES, JOB_ID_RE, JOBS_DIR, STEM_NAMES
 from app.core.registry import get as registry_get
 from app.pipeline.bass_tab import bar_lines, bass_tab, load_beat_grid, tab_text
-from app.pipeline.guitar_tab import MAX_CAPO, TUNINGS, EngineUnavailable, guitar_tab
+from app.pipeline.guitar_tab import MAX_CAPO, EngineUnavailable, guitar_tab, tuning_for
 from app.pipeline.logic_export import build_logic_zip
 
 logger = logging.getLogger("stemdeck.api")
@@ -107,8 +107,10 @@ def _text_response(job_id: str, data: dict, instrument: str) -> PlainTextRespons
 
 async def _guitar_tab_for(job_id: str, refresh: bool, tuning: str, capo: int) -> dict:
     job_dir = _job_dir(job_id)
-    if tuning not in TUNINGS:
-        raise HTTPException(status_code=422, detail="unknown tuning")
+    try:
+        tuning_for(tuning)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     try:
         return await asyncio.to_thread(
             guitar_tab, job_dir, refresh=refresh, tuning=tuning, capo=capo
@@ -133,7 +135,7 @@ async def _guitar_tab_for(job_id: str, refresh: bool, tuning: str, capo: int) ->
 async def get_guitar_tab_json(
     job_id: str,
     refresh: bool = Query(default=False, description="Re-run the transcription"),
-    tuning: str = Query(default="standard"),
+    tuning: str = Query(default="standard", max_length=40),
     capo: int = Query(default=0, ge=0, le=MAX_CAPO),
 ):
     """The guitar part in the same shape as the bass's, chords and all.
@@ -147,7 +149,7 @@ async def get_guitar_tab_json(
 @router.get("/{job_id}/guitar-tab.txt")
 async def get_guitar_tab_text(
     job_id: str,
-    tuning: str = Query(default="standard"),
+    tuning: str = Query(default="standard", max_length=40),
     capo: int = Query(default=0, ge=0, le=MAX_CAPO),
 ):
     """The guitar part as plain ASCII tab."""

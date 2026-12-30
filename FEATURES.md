@@ -51,6 +51,7 @@ chip on the Guitar lane.
   one note a string, within the reach of one hand and four fingers, barres
   included.
 - `GET /api/jobs/{id}/guitar-tab.json` and `.txt`, with `tuning` and `capo`.
+  A tuning is one of the presets or six typed notes (`custom:D G D G B D`).
   Only the notes are cached (`stems/guitar-notes.json`), so changing the tuning
   or correcting the beat grid does not transcribe again.
 
@@ -65,7 +66,9 @@ A panel under the lanes, its height dragged and remembered.
   slots, gauged strings that vibrate when struck (decaying from the attack,
   moving only between the fretted point and the bridge), inlays and position
   numbering, the sounding note filled and the next few outlined so the hand
-  knows where it is going. Rotates in quarter turns.
+  knows where it is going. Rotates in quarter turns. **Close-up** shows six
+  frets at a readable size and slides along with the hand; on for guitar, off
+  for bass, remembered for each.
 - **Right two thirds** — the bass waveform with the tab directly beneath it on
   one time axis. Wheel across to move through the song, ctrl/cmd to zoom, drag
   to scrub. It follows the playhead until you drag away, then stays put until

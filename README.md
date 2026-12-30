@@ -38,7 +38,7 @@
 >
 > - **Bass tab, in real time.** The bass stem is transcribed to tablature that scrolls with the
 >   audio, with a fretboard beside it lighting up the notes as they are played. Export it as text.
-> - **Guitar tab, chords included.** The same view for the guitar stem, with ten tunings and a capo.
+> - **Guitar tab, chords included.** The same view for the guitar stem, in any tuning, with a capo.
 > - **Export to Logic.** One zip: a multi-track MIDI file with a sensible instrument per stem, the
 >   stems themselves, and the tab. Drag it in and the tempo map already lines up.
 > - **Duplicate a stem and put effects on the copy** — harmonies in 3rds and 5ths, chorus, delay,

@@ -646,10 +646,12 @@
               <div class="bassview-actions">
                 <span class="bassview-guitar" id="tab-guitar-options" hidden>
                   <select class="bassview-btn" id="tab-tuning" aria-label="Tuning" title="How the guitar is tuned"></select>
+                  <input class="bassview-btn" id="tab-tuning-custom" type="text" maxlength="24" placeholder="D G D G B D" spellcheck="false" autocomplete="off" aria-label="Custom tuning, lowest string first" title="Six notes, lowest string first, then Enter" hidden />
                   <select class="bassview-btn" id="tab-capo" aria-label="Capo" title="Where the capo is; frets are counted from it"></select>
                   <span class="bassview-sep" aria-hidden="true"></span>
                 </span>
                 <button class="bassview-btn" id="tab-rotate" type="button" title="Rotate the neck 90°">Rotate</button>
+                <button class="bassview-btn" id="tab-closeup" type="button" aria-pressed="false" title="Show a few frets, larger, and follow the hand along the neck">Close-up</button>
                 <span class="bassview-sep" aria-hidden="true"></span>
                 <button class="bassview-btn" id="tab-follow" type="button" aria-pressed="true" title="Keep the view locked to the playhead">Follow</button>
                 <button class="bassview-btn" data-role="zoom" id="tab-zoom-out" type="button" title="Zoom the tab out" aria-label="Zoom out">−</button>
